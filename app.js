@@ -404,18 +404,120 @@ function pageActor(parts) {
   view.querySelectorAll('[data-by]').forEach(b => b.onclick = () => { if (actorSort.by === b.dataset.by) actorSort.asc = !actorSort.asc; else { actorSort.by = b.dataset.by; actorSort.asc = b.dataset.by === 'Name'; } render(); });
 }
 
-let vaState = { seg: 0, watching: false, watched: false, gender: 'All', main: false, pairs: false, by: 'Shows', asc: false, favBy: 'Date added', favAsc: false, loading: null };
+let vaState = { seg: 0, q: '', results: null, searchErr: false, watching: false, watched: false, gender: 'All', main: false, pairs: false, by: 'Shows', asc: false, favBy: 'Date added', favAsc: false, loading: null };
+const castQueue = [];
 async function loadCasts(ids) {
-  if (vaState.loading) return;
-  const todo = ids.filter(id => !castCache[id]); if (!todo.length) return;
-  for (let i = 0; i < todo.length; i++) { vaState.loading = `Loading casts ${i + 1} of ${todo.length}…`; render(); try { await fetchCast(todo[i]); } catch (e) { console.warn(e); } }
+  for (const id of ids) if (id && !castCache[id] && !castQueue.includes(id)) castQueue.push(id);
+  if (vaState.loading || !castQueue.length) return;
+  let done = 0;
+  while (castQueue.length) { const id = castQueue.shift(); if (castCache[id]) continue; vaState.loading = `Loading casts ${++done} of ${done + castQueue.length}…`; render(); try { await fetchCast(id); } catch (e) { console.warn(e); } }
   vaState.loading = null; render();
+}
+// ---- voice-actor discovery (AniList; loaded only when the Discover tab is open) ----
+// AniList's nested pageInfo.total is unreliable and nested pages cap at 25, so roles are counted over 8 aliased pages (≤200).
+const ROLE_PAGES = [1, 2, 3, 4, 5, 6, 7, 8].map(p => `c${p}:characters(page:${p},perPage:25){edges{id}}`).join(' ');
+let vaSearchT = null, vaSearchSeq = 0;
+function vaSearch(q) {
+  vaState.q = q; clearTimeout(vaSearchT); vaState.results = null; vaState.searchErr = false;
+  if (!q.trim()) { vaBody(); return; }
+  vaBody();
+  const seq = ++vaSearchSeq;
+  vaSearchT = setTimeout(async () => {
+    try {
+      const d = await anilist(`query($q:String){Page(perPage:15){staff(search:$q,sort:[SEARCH_MATCH]){id name{full} image{medium} languageV2 ${ROLE_PAGES}}}}`, { q: q.trim() });
+      if (seq !== vaSearchSeq) return;
+      vaState.results = d.Page.staff.filter(x => x.languageV2 === 'English').map(x => ({ id: x.id, name: x.name.full, img: x.image && x.image.medium, roles: [1, 2, 3, 4, 5, 6, 7, 8].reduce((n, p) => n + ((x['c' + p] && x['c' + p].edges.length) || 0), 0) }));
+    } catch (e) { if (seq !== vaSearchSeq) return; vaState.results = []; vaState.searchErr = true; }
+    if (location.hash.startsWith('#/va')) vaBody();
+  }, 450);
+}
+const rolesLabel = n => n >= 200 ? '200+ dub roles' : n === 1 ? '1 dub role' : n + ' dub roles';
+const favDisc = ls.get('dt.vadisc', {});   // per favorite actor: { at, recent:[...], top:[malId] }, 1-day cache
+let favDiscLoading = false;
+async function loadFavDisc(favs) {
+  if (favDiscLoading) return; favDiscLoading = true;
+  const now = new Date(), nowM = now.getFullYear() * 12 + now.getMonth() + 1;
+  for (const f of favs.slice(0, 5)) {
+    const c = favDisc[f.id]; if (c && Date.now() - c.at < 86400000) continue;
+    try {
+      const d = await anilist(`query($id:Int){Staff(id:$id){name{full} recent:characterMedia(sort:START_DATE_DESC,perPage:12){edges{node{id idMal type format status title{english romaji} coverImage{large} startDate{year month}} characters{name{full}}}} top:characterMedia(sort:POPULARITY_DESC,perPage:10){edges{node{idMal type}}}}}`, { id: f.id });
+      const st = d.Staff; if (!st) continue;
+      const recent = st.recent.edges.filter(e => e.node.type === 'ANIME').filter(e => { const sd = e.node.startDate || {}; return e.node.status === 'RELEASING' || e.node.status === 'NOT_YET_RELEASED' || (sd.year && nowM - (sd.year * 12 + (sd.month || 1)) <= 12); })
+        .slice(0, 4).map(e => ({ vaId: f.id, va: st.name.full, m: e.node, ch: e.characters.map(c => c.name.full).filter(Boolean).join(', ') }));
+      favDisc[f.id] = { at: Date.now(), recent, top: [...new Set(st.top.edges.filter(e => e.node.type === 'ANIME' && e.node.idMal).map(e => e.node.idMal))] };
+      ls.set('dt.vadisc', favDisc); render();
+    } catch (e) { console.warn(e); }
+  }
+  favDiscLoading = false;
+  loadCasts(favs.slice(0, 3).flatMap(f => ((favDisc[f.id] || {}).top || []).slice(0, 5)));
+}
+function rankVAs(ids, exclude, note) {
+  const by = new Map();
+  for (const m of ids) for (const x of ((castCache[m] || {}).members || [])) { if (exclude && exclude.has(x.vaId)) continue; const e = by.get(x.vaId) || { id: x.vaId, name: x.va, img: x.vaImg, main: x.role === 'MAIN', ms: [] }; if (!e.ms.includes(m)) e.ms.push(m); by.set(x.vaId, e); }
+  return [...by.values()].sort((a, b) => b.ms.length - a.ms.length || (b.main - a.main)).map(e => Object.assign(e, { note: note(e) }));
+}
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+function lane(list) {
+  return `<div class="lane">${list.map(v => `<div class="vcard" data-go="#/actor/${v.id}"><div class="av"><img class="avatar" loading="lazy" src="${esc(v.img || '')}" alt="">${data.favActors[v.id] ? '<span class="fs">★</span>' : ''}</div><div class="t ell">${esc(v.name)}</div>${v.note ? `<div class="sub ell">${esc(v.note)}</div>` : ''}</div>`).join('')}</div>`;
+}
+const dHead = (t, s) => `<div class="dhead"><div class="t">${esc(t)}</div><div class="sub">${esc(s)}</div></div>`;
+function discoverHtml() {
+  const favs = Object.values(data.favActors || {}).sort((a, b) => b.at - a.at);
+  const mine = [...new Set(Object.values(data.library).filter(v => v.malId && v.status !== ST.NOT_FOR_ME && (v.fav || v.status === ST.WATCHING)).map(v => v.malId))];
+  const now = Date.now(), seasonMap = {};
+  for (const e of data.dubSchedule || []) if (e.malId && e.air >= now - 42 * 86400000 && e.air <= now + 28 * 86400000) (seasonMap[e.malId] = seasonMap[e.malId] || { n: 0, title: e.title }).n++;
+  const season = Object.entries(seasonMap).sort((a, b) => b[1].n - a[1].n).slice(0, 10).map(([k, v]) => [+k, v.title]);
+  loadCasts([...mine.slice(0, 40), ...season.map(x => x[0])]);
+  if (favs.length) loadFavDisc(favs);
+  const loading = !!vaState.loading;
+  let h = '';
+  if (favs.length) {
+    const roles = favs.flatMap(f => (favDisc[f.id] || {}).recent || []).sort((a, b) => { const r = x => x.m.status === 'NOT_YET_RELEASED' ? 0 : x.m.status === 'RELEASING' ? 1 : 2; return r(a) - r(b) || ((b.m.startDate.year || 0) * 12 + (b.m.startDate.month || 0)) - ((a.m.startDate.year || 0) * 12 + (a.m.startDate.month || 0)); }).slice(0, 15);
+    h += dHead('New & upcoming roles', 'For your favorite voice actors');
+    h += roles.length ? `<div class="lane">${roles.map(r => `<div class="rcard" ${r.m.idMal ? `data-go="#/show/${r.m.idMal}?k=${encodeURIComponent(keyForMal(r.m.idMal))}"` : ''}><img class="poster" loading="lazy" src="${esc(r.m.coverImage.large)}" alt=""><div class="st">${r.m.status === 'NOT_YET_RELEASED' ? 'Upcoming' : r.m.status === 'RELEASING' ? 'Airing now' : esc([MONTHS[(r.m.startDate.month || 0) - 1], r.m.startDate.year].filter(Boolean).join(' '))}</div><div class="t">${esc(titleOf(r.m))}</div><div class="sub">${esc(r.va + (r.ch ? ' as ' + r.ch : ''))}</div></div>`).join('')}</div>`
+      : `<div class="hint">${Object.keys(favDisc).length ? 'No new or upcoming roles listed on AniList.' : 'Loading…'}</div>`;
+  }
+  const common = rankVAs(mine, null, e => e.ms.length === 1 ? '1 of your shows' : e.ms.length + ' of your shows').slice(0, 15);
+  h += dHead('Most common in your shows', 'Across your favorites and Currently watching');
+  h += common.length ? lane(common) : `<div class="hint">${!mine.length ? 'Star or start watching a few shows to see who voices them most.' : loading ? 'Loading casts…' : 'No English casts listed yet.'}</div>`;
+  for (const f of favs.slice(0, 3)) {
+    const d = favDisc[f.id]; if (!d) continue; const first = f.name.split(' ')[0];
+    const list = rankVAs(d.top.slice(0, 5), new Set([f.id]), e => e.ms.length === 1 ? '1 show with ' + first : e.ms.length + ' shows with ' + first).slice(0, 12);
+    if (list.length) h += dHead('Because you favorited ' + f.name, 'Co-stars in their most popular shows') + lane(list);
+  }
+  if (!favs.length) h += `<div class="hint">Star voice actors (☆ on their page or in search) to get “Because you favorited…” picks and their new and upcoming roles here.</div>`;
+  const sm = Object.fromEntries(season);
+  const airing = rankVAs(season.map(x => x[0]), null, e => sm[e.ms[0]]).slice(0, 20);
+  h += dHead('Voicing dubs airing now', "From this season's English dub schedule");
+  h += airing.length ? lane(airing) : `<div class="hint">${season.length ? 'Loading casts…' : 'The dub schedule comes from the Android app through Dropbox sync.'}</div>`;
+  h += `<div class="hint" style="font-size:11px">Voice actor data from AniList; loaded when you open this tab and cached in this browser.</div>`;
+  return h;
 }
 function pageVA() {
   setTitle('Voice actors');
+  if (!$('#vaq')) {
+    view.innerHTML = `<div style="padding:6px 12px"><input type="search" id="vaq" placeholder="Search English voice actors" autocomplete="off"></div><div id="vabody"></div>`;
+    $('#vaq').value = vaState.q;
+    $('#vaq').addEventListener('input', e => vaSearch(e.target.value));
+  }
+  vaBody();
+}
+function vaBody() {
+  const body = $('#vabody'); if (!body) return;
   const S = vaState;
-  let h = `<div class="seg"><button data-seg="0" class="${S.seg === 0 ? 'on' : ''}">My voice actors</button><button data-seg="1" class="${S.seg === 1 ? 'on' : ''}">Correlations</button></div>`;
-  if (S.seg === 0) {
+  let h = '';
+  if (S.q.trim()) {
+    const r = S.results;
+    if (!r) h = '<div class="hint">Searching…</div>';
+    else if (!r.length) h = `<div class="hint">${S.searchErr ? "Couldn't reach AniList. Try again in a moment." : 'No English voice actors match.'}</div>`;
+    else h = r.map(a => `<div class="row" data-go="#/actor/${a.id}"><img class="avatar" loading="lazy" src="${esc(a.img || '')}" alt=""><div class="grow"><div class="t">${esc(a.name)}</div><div class="sub">${rolesLabel(a.roles)}</div></div><span class="star ${data.favActors[a.id] ? 'on' : ''}" data-act data-sfav="${a.id}">${data.favActors[a.id] ? '★' : '☆'}</span></div>`).join('') + '<div class="hint" style="font-size:11px">Search and role counts from AniList.</div>';
+    body.innerHTML = h; bindClicks(body);
+    body.querySelectorAll('[data-sfav]').forEach(b => b.onclick = e => { e.stopPropagation(); const a = r.find(x => x.id === +b.dataset.sfav); toggleActor(a.id, a.name, a.img); });
+    return;
+  }
+  h = `<div class="seg"><button data-seg="0" class="${S.seg === 0 ? 'on' : ''}">Discover</button><button data-seg="1" class="${S.seg === 1 ? 'on' : ''}">My voice actors</button><button data-seg="2" class="${S.seg === 2 ? 'on' : ''}">Correlations</button></div>`;
+  if (S.seg === 0) h += discoverHtml();
+  else if (S.seg === 1) {
     const favs = sortList(Object.values(data.favActors || {}), S.favBy, S.favAsc, { 'Date added': a => a.at, Name: a => a.name.toLowerCase() });
     h += `<div class="chips"><span class="sub">Sort</span>${['Date added', 'Name'].map(o => `<button class="chip ${S.favBy === o ? 'on' : ''}" data-fby="${o}">${o}${S.favBy === o ? (S.favAsc ? ' ↑' : ' ↓') : ''}</button>`).join('')}</div>`;
     h += favs.length ? favs.map(a => `<div class="row" data-go="#/actor/${a.id}"><img class="avatar" src="${esc(a.image || '')}" alt=""><div class="grow"><div class="t">${esc(a.name)}</div><div class="sub">Added ${fmtDate(a.at)}</div></div><span class="star on" data-act data-unfav="${a.id}">★</span></div>`).join('')
@@ -443,7 +545,8 @@ function pageVA() {
     else if (!S.pairs) h += sortList(vas, S.by, S.asc, { Shows: v => v.shows.size * 1000 - v.name.charCodeAt(0), Name: v => v.name.toLowerCase() }).map(v => `<div class="row" data-go="#/actor/${v.id}"><img class="avatar" loading="lazy" src="${esc(v.img || '')}" alt=""><div class="grow"><div class="t">${esc(v.name)}${data.favActors[v.id] ? ' <span style="color:var(--fav)">★</span>' : ''}</div><div class="sub ell">${[...v.shows].map(esc).join(' · ')}</div></div><span class="big-n">${v.shows.size}</span></div>`).join('') || '<div class="hint">No voice actor appears in two or more of these shows yet.</div>';
     else h += sortList(pairs, S.by, S.asc, { Shows: p => p.shows.length, Name: p => (p.a.name + p.b.name).toLowerCase() }).slice(0, 200).map(p => `<div class="row"><img class="avatar" src="${esc(p.a.img || '')}" alt="" data-go="#/actor/${p.a.id}"><img class="avatar" style="margin-left:-22px" src="${esc(p.b.img || '')}" alt="" data-go="#/actor/${p.b.id}"><div class="grow"><div class="t">${esc(p.a.name)} + ${esc(p.b.name)}</div><div class="sub ell">${p.shows.map(esc).join(' · ')}</div></div><span class="big-n">${p.shows.length}</span></div>`).join('') || '<div class="hint">No two voice actors share two or more of these shows yet.</div>';
   }
-  view.innerHTML = h; bindClicks(view);
+  body.innerHTML = h; bindClicks(body);
+  const view = body;
   view.querySelectorAll('[data-seg]').forEach(b => b.onclick = () => { S.seg = +b.dataset.seg; render(); });
   view.querySelectorAll('[data-unfav]').forEach(b => b.onclick = () => { const a = data.favActors[b.dataset.unfav]; toggleActor(a.id, a.name, a.image); });
   view.querySelectorAll('[data-fby]').forEach(b => b.onclick = () => { if (S.favBy === b.dataset.fby) S.favAsc = !S.favAsc; else { S.favBy = b.dataset.fby; S.favAsc = S.favBy === 'Name'; } render(); });
@@ -466,7 +569,7 @@ function pageSettings() {
     <div class="panel"><h3>Backup</h3><div class="sub">Download your data as a JSON file (the same format as the Android app's export), or import one.</div>
       <div style="display:flex;gap:8px;margin-top:10px"><button id="exp">Download backup</button><label class="chip" style="padding:8px 13px">Import file<input type="file" id="imp" accept=".json,application/json" hidden></label></div></div>
     ${ios ? `<div class="panel"><h3>Add to Home Screen</h3><div class="sub">In Safari, tap Share (□↑) → Add to Home Screen to use Dub Tracker like an app.</div></div>` : ''}
-    <div class="panel"><h3>About</h3><div class="sub">Dub Tracker web 7.0. Show data, covers, casts and voice actors from AniList. The English dub schedule comes from the Android app via Dropbox. No server: everything runs in your browser and your own Dropbox.</div></div>`;
+    <div class="panel"><h3>About</h3><div class="sub">Dub Tracker web 7.1. Show data, covers, casts and voice actors from AniList. The English dub schedule comes from the Android app via Dropbox. No server: everything runs in your browser and your own Dropbox.</div></div>`;
   const b = id => $(id);
   if (b('#link')) b('#link').onclick = dropboxLink;
   if (b('#sync')) b('#sync').onclick = () => syncNow();
