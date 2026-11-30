@@ -16,6 +16,7 @@ input[type=search], input[type=text] { width:100%; font: inherit; color: var(--h
 #drawer { position: fixed; z-index: 20; top: 0; bottom: 0; left: 0; width: 270px; background: var(--s1); padding: calc(env(safe-area-inset-top) + 18px) 10px; display:flex; flex-direction:column; gap: 2px; }
 #drawer .brand { color: var(--accent); font-weight: 800; font-size: 22px; padding: 0 14px 14px; } #drawer .brand small { display:block; color: var(--dim); font-size: 12px; font-weight: 400; }
 #drawer a { color: var(--hi); padding: 12px 14px; border-radius: 24px; } #drawer a.on { background: rgba(244,117,33,.18); color: var(--accent); font-weight: 700; }
+#drawer[hidden], #scrim[hidden] { display: none; }
 #scrim { position: fixed; inset: 0; background: rgba(0,0,0,.55); z-index: 15; }
 main { max-width: 900px; margin: 0 auto; padding: 0 0 30px; }
 @media (min-width: 1100px) { #drawer[hidden] { display:flex !important; } #scrim { display:none !important; } #menuBtn { display:none; } main, #top { margin-left: 280px; } }
