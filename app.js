@@ -481,8 +481,8 @@ function discoverHtml() {
   h += dHead('Most common in your shows', 'Across your favorites and Currently watching');
   h += common.length ? lane(common) : `<div class="hint">${!mine.length ? 'Star or start watching a few shows to see who voices them most.' : loading ? 'Loading casts…' : 'No English casts listed yet.'}</div>`;
   for (const f of favs.slice(0, 3)) {
-    const d = favDisc[f.id]; if (!d) continue; const first = f.name.split(' ')[0];
-    const list = rankVAs(d.top.slice(0, 5), new Set([f.id]), e => e.ms.length === 1 ? '1 show with ' + first : e.ms.length + ' shows with ' + first).slice(0, 12);
+    const d = favDisc[f.id]; if (!d) continue;
+    const list = rankVAs(d.top.slice(0, 5), new Set([f.id]), e => e.ms.length === 1 ? '1 show together' : e.ms.length + ' shows together').slice(0, 12);
     if (list.length) h += dHead('Because you favorited ' + f.name, 'Co-stars in their most popular shows') + lane(list);
   }
   if (!favs.length) h += `<div class="hint">Star voice actors (☆ on their page or in search) to get “Because you favorited…” picks and their new and upcoming roles here.</div>`;
@@ -515,7 +515,7 @@ function vaBody() {
     body.querySelectorAll('[data-sfav]').forEach(b => b.onclick = e => { e.stopPropagation(); const a = r.find(x => x.id === +b.dataset.sfav); toggleActor(a.id, a.name, a.img); });
     return;
   }
-  h = `<div class="seg"><button data-seg="0" class="${S.seg === 0 ? 'on' : ''}">Discover</button><button data-seg="1" class="${S.seg === 1 ? 'on' : ''}">My voice actors</button><button data-seg="2" class="${S.seg === 2 ? 'on' : ''}">Correlations</button></div>`;
+  h = `<div class="seg"><button data-seg="0" class="${S.seg === 0 ? 'on' : ''}">Discover</button><button data-seg="1" class="${S.seg === 1 ? 'on' : ''}">Favorites</button><button data-seg="2" class="${S.seg === 2 ? 'on' : ''}">Correlations</button></div>`;
   if (S.seg === 0) h += discoverHtml();
   else if (S.seg === 1) {
     const favs = sortList(Object.values(data.favActors || {}), S.favBy, S.favAsc, { 'Date added': a => a.at, Name: a => a.name.toLowerCase() });
