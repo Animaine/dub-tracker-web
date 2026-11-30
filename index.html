@@ -17,23 +17,20 @@
 <body>
 <header id="top">
   <button id="menuBtn" aria-label="Menu">☰</button>
+  <button id="backBtn" aria-label="Back" title="Back" hidden>‹ Back</button>
   <h1 id="title">Dub Tracker</h1>
   <span id="syncDot" title="Sync status"></span>
 </header>
 <nav id="drawer" hidden>
   <div class="brand">Dub Tracker<small>English dubs, tracked</small></div>
-  <a href="#/home">🏠 Home</a>
-  <a href="#/schedule">🗓️ Dub schedule</a>
-  <a href="#/calendar">📅 Calendar</a>
-  <a href="#/shows">📺 Shows</a>
-  <a href="#/library">📚 Library</a>
-  <a href="#/search">🔎 Find a show</a>
-  <a href="#/va">🎙️ Voice actors</a>
-  <a href="#/backup">☁️ Backup &amp; sync</a>
-  <a href="#/help">❓ Help</a>
-  <a href="#/settings">⚙️ Settings</a>
+  <a href="#/home" data-grp="home"><span class="ic">🏠</span><span><b>Home</b><small>My shows &amp; what's next</small></span></a>
+  <a href="#/schedule" data-grp="schedule"><span class="ic">🗓️</span><span><b>Schedule</b><small>Dub episodes · list &amp; calendar</small></span></a>
+  <a href="#/library" data-grp="discover"><span class="ic">🔎</span><span><b>Discover</b><small>Find shows, voice actors, characters</small></span></a>
+  <a href="#/settings" data-grp="settings"><span class="ic">⚙️</span><span><b>Settings</b><small>Services, alerts, backup &amp; sync</small></span></a>
+  <a href="#/help" data-grp="help"><span class="ic">❓</span><span><b>Help</b><small>How to use Dub Tracker</small></span></a>
 </nav>
 <div id="scrim" hidden></div>
+<div id="seg"></div>
 <main id="view"></main>
 <div id="toast" hidden></div>
 <div id="dlg" hidden></div>

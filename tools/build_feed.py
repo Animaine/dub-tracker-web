@@ -107,11 +107,11 @@ def resolve(items, tm):
             tm[k] = hit
         if hit.get('a'): it.update({'anilistId': hit['a'], 'malId': hit.get('m'), 'name': hit.get('t'), 'cover': hit.get('c')})
 
-Q_CAT = 'query($ids:[Int]){Page(perPage:50){media(idMal_in:$ids,type:ANIME){id idMal format status episodes seasonYear popularity title{english romaji} coverImage{medium}}}}'
+Q_CAT = 'query($ids:[Int]){Page(perPage:50){media(idMal_in:$ids,type:ANIME){id idMal format status episodes seasonYear popularity genres title{english romaji} coverImage{medium}}}}'
 def catalog():
     ids = json.loads(get(MDL))['dubbed']
     cat = {str(x['m']): x for x in load('catalog.json', {'items': []}).get('items', [])}
-    todo = [i for i in ids if str(i) not in cat]
+    todo = [i for i in ids if str(i) not in cat or 'g' not in cat[str(i)]]
     # refresh a slice of old entries each run (status/episodes change)
     stale = sorted((x for x in cat.values() if x['m'] in set(ids)), key=lambda x: x.get('at', 0))[:300]
     todo += [x['m'] for x in stale]
@@ -120,7 +120,7 @@ def catalog():
         for m in (d or {}).get('Page', {}).get('media', []) if d else []:
             if not m.get('idMal'): continue
             cat[str(m['idMal'])] = {'m': m['idMal'], 'a': m['id'], 't': m['title']['english'] or m['title']['romaji'], 'r': m['title']['romaji'],
-                                    'c': m['coverImage']['medium'], 'f': m['format'], 's': m['status'], 'e': m['episodes'], 'y': m['seasonYear'], 'p': m['popularity'] or 0, 'at': int(time.time())}
+                                    'c': m['coverImage']['medium'], 'f': m['format'], 's': m['status'], 'e': m['episodes'], 'y': m['seasonYear'], 'p': m['popularity'] or 0, 'g': m.get('genres') or [], 'at': int(time.time())}
         if i % 1000 == 0: print('catalog', i, len(todo), file=sys.stderr)
     keep = set(ids)
     items = sorted((x for x in cat.values() if x['m'] in keep), key=lambda x: -x['p'])

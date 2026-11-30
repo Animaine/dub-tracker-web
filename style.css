@@ -81,3 +81,41 @@ main { max-width: 900px; margin: 0 auto; padding: 0 0 30px; }
 #dlg .dlg-in { background: var(--card); width: 100%; max-width: 560px; max-height: 82vh; overflow:auto; border-radius: 18px 18px 0 0; padding: 16px 14px calc(16px + env(safe-area-inset-bottom)); }
 .panel.tip { border: 1px solid rgba(244,117,33,.45); } .panel.help { cursor: pointer; }
 #tmdbk { flex: 1; }
+
+/* 7.2: navigation + service badges */
+#backBtn { background: transparent; color: var(--accent); font-weight: 700; font-size: 16px; padding: 4px 8px; }
+#backBtn[hidden] { display: none; }
+#drawer a { display: flex; align-items: center; gap: 12px; padding: 10px 14px; }
+#drawer a .ic { width: 26px; text-align: center; font-size: 19px; flex: none; }
+#drawer a b { display: block; font-size: 15px; } #drawer a small { display: block; color: var(--dim); font-size: 12px; font-weight: 400; margin-top: 1px; }
+#drawer a.on small { color: #e7a77c; }
+#seg { max-width: 900px; margin: 0 auto; position: sticky; top: calc(env(safe-area-inset-top) + 46px); z-index: 4; background: var(--bg); }
+#seg:empty { display: none; }
+.segbar { display: flex; gap: 4px; margin: 2px 12px 6px; padding: 4px; background: var(--card); border-radius: 22px; }
+.segbar button { flex: 1; background: transparent; border-radius: 18px; padding: 7px 6px; font-size: 14px; color: var(--mid); white-space: nowrap; }
+.segbar button .ic { margin-right: 5px; }
+.segbar button.on { background: rgba(244,117,33,.32); color: #fff; font-weight: 700; }
+@media (min-width: 1100px) { #seg { margin-left: max(280px, calc(50vw - 450px + 140px)); } }
+.svcrow { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 4px; }
+.svcb { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px 0 4px; border-radius: 12px; background: #23242a; border: 1px solid var(--bc, #555); color: #fff; font-size: 11px; font-weight: 600; white-space: nowrap; vertical-align: middle; }
+.svcb .lg { width: 16px; height: 16px; border-radius: 5px; background: var(--bc, #555); display: inline-flex; align-items: center; justify-content: center; font-size: 8px; font-weight: 800; color: #fff; letter-spacing: -.3px; }
+.svcb.lgx { height: 36px; border-radius: 18px; padding: 0 14px 0 6px; font-size: 14px; gap: 8px; }
+.svcb.lgx .lg { width: 24px; height: 24px; border-radius: 7px; font-size: 11px; }
+.svcb.mine::after { content: '✓'; color: var(--green); font-weight: 800; margin-left: 2px; }
+.svcb.more { border-color: #444; color: var(--dim); padding: 0 8px; }
+a.svcb:hover { filter: brightness(1.15); }
+.arcs { margin: 4px 12px 6px; background: var(--card); border-radius: 14px; padding: 6px 4px; }
+.arcs .arc { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 10px; cursor: pointer; font-size: 14px; }
+.arcs .arc:hover { background: #26272e; } .arcs .arc .n { color: var(--accent); font-weight: 700; width: 22px; font-size: 12px; flex: none; }
+.arcs .arc .nm { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .arcs .arc.filler .nm { color: var(--dim); }
+.arcs .arc .r { color: var(--dim); font-size: 12px; white-space: nowrap; } .arcs .arc .r.done { color: var(--green); }
+.arcs .arc.on { background: rgba(244,117,33,.18); }
+.gsel { background: var(--card); color: var(--mid); border: 0; border-radius: 14px; padding: 5px 10px; font: inherit; font-size: 13px; }
+.chcard { background: var(--card); border-radius: 14px; margin: 6px 12px; padding: 10px; }
+.chcard .hd { display: flex; align-items: center; gap: 10px; font-weight: 700; }
+.chcard .rl { display: flex; align-items: center; gap: 8px; padding: 6px 0 0; }
+.chcard .rl .show { flex: 1; min-width: 0; cursor: pointer; } .chcard .va { display: inline-flex; align-items: center; gap: 6px; color: var(--accent); font-weight: 600; font-size: 13px; cursor: pointer; }
+.chcard .va img { width: 26px; height: 26px; border-radius: 50%; object-fit: cover; }
+.pick { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px 3px 3px; border-radius: 18px; background: var(--card); cursor: pointer; font-size: 13px; }
+.pick img { width: 28px; height: 28px; border-radius: 50%; object-fit: cover; background: #2a2b31; } .pick.on { background: rgba(244,117,33,.32); font-weight: 700; }
+.addt { cursor: pointer; font-size: 18px; color: var(--dim); padding: 0 6px; } .addt.on { color: var(--accent); }

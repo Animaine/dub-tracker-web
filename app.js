@@ -184,15 +184,21 @@ async function ensureMedia(ids) {
   }
   need.forEach(i => pendingMal.delete(i)); persistMedia(); render();
 }
-const castCache = ls.get('dt.cast', {});
+const castCache = ls.get('dt.cast3', {});   // v7.2: new key (old caches kept only the first English VA of 25 characters)
 async function fetchCast(malId) {
   const c = castCache[malId]; if (c && Date.now() - c.at < 30 * 86400000) return c.members;
-  const d = await anilist(`query($id:Int){Media(idMal:$id,type:ANIME){characters(sort:[ROLE,RELEVANCE,ID],perPage:25){edges{role node{id name{full} image{medium}} voiceActors(language:ENGLISH,sort:[RELEVANCE,ID]){id name{full} image{medium} gender}}}}}`, { id: malId });
-  const members = [];
-  for (const e of (d.Media && d.Media.characters.edges) || []) { const va = e.voiceActors[0]; if (va) members.push({ role: e.role, char: e.node.name.full, charImg: e.node.image.medium, vaId: va.id, va: va.name.full, vaImg: va.image.medium, gender: va.gender }); }
+  const pg = [1, 2, 3].map(n => `c${n}:characters(sort:[ROLE,RELEVANCE,ID],perPage:25,page:${n}){edges{role node{id name{full} image{medium}} voiceActors(language:ENGLISH,sort:[RELEVANCE,ID]){id name{full} image{medium} gender favourites}}}`).join(' ');
+  const d = await anilist(`query($id:Int){Media(idMal:$id,type:ANIME){${pg}}}`, { id: malId });
+  const members = [], seen = new Set();
+  // Every English VA of every character (AniList lists redubs and stand-ins too); the best-known one first, so Goku -> Sean Schemmel
+  for (const n of [1, 2, 3]) for (const e of (d.Media && d.Media['c' + n] && d.Media['c' + n].edges) || []) {
+    const vas = [...(e.voiceActors || [])].sort((a, b) => (b.favourites || 0) - (a.favourites || 0));
+    vas.forEach((va, i) => { const k = e.node.id + ':' + va.id; if (seen.has(k)) return; seen.add(k);
+      members.push({ role: e.role, charId: e.node.id, char: e.node.name.full, charImg: e.node.image.medium, vaId: va.id, va: va.name.full.trim(), vaImg: va.image.medium, gender: va.gender, main: i === 0 }); });
+  }
   castCache[malId] = { at: Date.now(), members };
-  const ks = Object.keys(castCache); if (ks.length > 400) delete castCache[ks.sort((a, b) => castCache[a].at - castCache[b].at)[0]];
-  ls.set('dt.cast', castCache); return members;
+  const ks = Object.keys(castCache); if (ks.length > 300) delete castCache[ks.sort((a, b) => castCache[a].at - castCache[b].at)[0]];
+  ls.set('dt.cast3', castCache); return members;
 }
 
 // ---------------- router / chrome ----------------
@@ -201,21 +207,57 @@ function route() { const h = location.hash.replace(/^#\/?/, '') || 'home'; const
 function openDrawer(on) { $('#drawer').hidden = !on; $('#scrim').hidden = !on; }
 $('#menuBtn').onclick = () => openDrawer(true); $('#scrim').onclick = () => openDrawer(false);
 $('#drawer').addEventListener('click', e => { if (e.target.tagName === 'A') openDrawer(false); });
-window.addEventListener('hashchange', () => { window.scrollTo(0, 0); render(); });
+// v7.2 navigation: 5 places (Home, Schedule, Discover, Settings, Help); Schedule and Discover have view switchers.
+// Back (header ‹ or the browser's back) returns to the exact list, filters and scroll position you left.
+const GROUP = { home: 'home', schedule: 'schedule', calendar: 'schedule', library: 'discover', shows: 'discover', va: 'discover', search: 'discover', settings: 'settings', backup: 'settings', help: 'help' };
+const SEGS = { schedule: [['schedule', '☰', 'List'], ['calendar', '📅', 'Calendar']], discover: [['library', '📚', 'All shows'], ['shows', '📡', 'Airing now'], ['va', '🎙️', 'Voice actors']] };
+const ROOTS = new Set(['home', 'schedule', 'calendar', 'library', 'shows', 'va', 'settings', 'help']);
+const curHash = () => location.hash || '#/home';
+let navStack = (() => { try { return JSON.parse(sessionStorage.getItem('dt.nav') || '[]'); } catch { return []; } })();
+const scrollPos = (() => { try { return JSON.parse(sessionStorage.getItem('dt.scroll') || '{}'); } catch { return {}; } })();
+let scrollHash = curHash(), restore = null, segReplace = false, scrollSaveT = null;
+if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
+if (navStack[navStack.length - 1] !== scrollHash) navStack.push(scrollHash);
+const saveNav = () => { try { sessionStorage.setItem('dt.nav', JSON.stringify(navStack.slice(-60))); sessionStorage.setItem('dt.scroll', JSON.stringify(scrollPos)); } catch { } };
+window.addEventListener('scroll', () => { if (restore) return; scrollPos[scrollHash] = Math.round(window.scrollY); clearTimeout(scrollSaveT); scrollSaveT = setTimeout(saveNav, 300); }, { passive: true });
+if (scrollPos[scrollHash]) restore = { y: scrollPos[scrollHash], until: Date.now() + 2500 };
+window.addEventListener('hashchange', () => {
+  const h = curHash(); let y = 0;
+  if (segReplace) { navStack[navStack.length - 1] = h; segReplace = false; y = scrollPos[h] || 0; }
+  else if (navStack.length > 1 && navStack[navStack.length - 2] === h) { navStack.pop(); y = scrollPos[h] || 0; }   // went back
+  else navStack.push(h);
+  scrollHash = h; saveNav();
+  restore = y ? { y, until: Date.now() + 2500 } : null;
+  window.scrollTo(0, 0); renderNow(); applyRestore();
+});
+function applyRestore() {
+  if (!restore) return;
+  window.scrollTo(0, restore.y);
+  if (Math.abs(window.scrollY - restore.y) < 4 || Date.now() > restore.until) { restore = null; return; }
+  clearTimeout(applyRestore.t); applyRestore.t = setTimeout(applyRestore, 120);   // page still loading (catalog, feed…): try again
+}
+function goBack() { if (navStack.length > 1) history.back(); else { const g = GROUP[route().parts[0]]; location.hash = g === 'settings' ? '#/settings' : '#/home'; } }
+$('#backBtn').onclick = goBack;
 let renderQueued = false;
 function render() { if (renderQueued) return; renderQueued = true; requestAnimationFrame(() => { renderQueued = false; renderNow(); }); }
 function renderNow() {
   const { parts, q } = route();
-  document.querySelectorAll('#drawer a').forEach(a => a.classList.toggle('on', a.getAttribute('href') === '#/' + parts[0]));
+  const grp = GROUP[parts[0]] || (parts[0] === 'show' || parts[0] === 'actor' ? '' : 'home');
+  document.querySelectorAll('#drawer a').forEach(a => a.classList.toggle('on', a.dataset.grp === grp));
+  $('#backBtn').hidden = ROOTS.has(parts[0]) || !parts[0];
+  const segs = SEGS[grp], cur = parts[0] === 'search' ? 'library' : parts[0];
+  const seg = $('#seg'); const sh = segs ? `<div class="segbar">${segs.map(([r, ic, l]) => `<button data-segr="${r}" class="${cur === r ? 'on' : ''}"><span class="ic">${ic}</span>${l}</button>`).join('')}</div>` : '';
+  if (seg.dataset.h !== sh) { seg.innerHTML = sh; seg.dataset.h = sh; seg.querySelectorAll('[data-segr]').forEach(b => b.onclick = () => { if (b.dataset.segr === cur) return; segReplace = true; location.replace('#/' + b.dataset.segr); }); }
   const pages = { home: pageHome, schedule: pageSchedule, calendar: pageCalendar, shows: pageShows, library: pageLibrary, search: pageSearch, show: pageShow, actor: pageActor, va: pageVA, backup: pageBackup, help: pageHelp, settings: pageSettings };
   (pages[parts[0]] || pageHome)(parts, q);
+  if (restore) applyRestore();
 }
 function setTitle(t) { $('#title').textContent = t; document.title = t === 'Dub Tracker' ? t : t + ' · Dub Tracker'; }
 const img = (src, cls = 'poster') => `<img class="${cls}" loading="lazy" alt="" ${src ? `src="${esc(src)}"` : ''}>`;
 const showLink = (key, malId) => malId ? `#/show/${malId}?k=${encodeURIComponent(key)}` : '#/library';
 function sortList(list, by, asc, keys) { const f = keys[by] || Object.values(keys)[0]; const out = [...list].sort((a, b) => { const x = f(a), y = f(b); return x < y ? -1 : x > y ? 1 : 0; }); return asc ? out : out.reverse(); }
-function sortOptions(id) { return id === 'today' || id === 'previous' ? ['Date', 'Name'] : id === 'watching' ? ['Next episode', 'Name', 'Date added'] : id === 'favorites' ? ['Availability', 'Name', 'Date added'] : ['Date added', 'Name']; }
-function sortOf(l, id) { const o = sortOptions(id); const s = (l.sort[id] || '').split(':'); const by = o.includes(s[0]) ? s[0] : o[0]; const asc = s[1] ? s[1] === 'asc' : (by === 'Name' || by === 'Next episode' || by === 'Availability' || (id === 'today' && by === 'Date')); return [by, asc]; }
+function sortOptions(id) { return (id === 'today' || id === 'previous' ? ['Date', 'Name'] : id === 'watching' ? ['Next episode', 'Name', 'Date added'] : id === 'favorites' ? ['Availability', 'Name', 'Date added'] : ['Date added', 'Name']).concat('Genre'); }
+function sortOf(l, id) { const o = sortOptions(id); const s = (l.sort[id] || '').split(':'); const by = o.includes(s[0]) ? s[0] : o[0]; const asc = s[1] ? s[1] === 'asc' : (by === 'Name' || by === 'Genre' || by === 'Next episode' || by === 'Availability' || (id === 'today' && by === 'Date')); return [by, asc]; }
 function bindClicks(root) {
   root.querySelectorAll('[data-go]').forEach(el => el.onclick = e => { if (e.target.closest('[data-act]')) return; location.hash = el.dataset.go; });
 }
@@ -225,6 +267,7 @@ function libEntries() { return Object.entries(data.library).map(([k, v]) => ({ k
 function epCount(e) { const m = e.media; const aired = m && m.nextAiringEpisode ? m.nextAiringEpisode.episode - 1 : null; return Math.max((m && (m.episodes || aired)) || 0, ...[...watchedSet].filter(w => w.startsWith(e.key + '#')).map(w => +w.split('#').pop() || 0)); }
 function watchedCount(key) { let n = 0; for (const w of watchedSet) if (w.lastIndexOf('#') === key.length && w.startsWith(key)) n++; return n; }
 
+const homeGenre = { genre: sessionStorage.getItem('dt.homeGenre') || '' };
 function pageHome() {
   setTitle('Dub Tracker');
   const all = libEntries();
@@ -244,8 +287,8 @@ function pageHome() {
     watched: () => all.filter(e => e.status === ST.WATCHED),
     notforme: () => all.filter(e => e.status === ST.NOT_FOR_ME)
   };
-  let h = `<div class="sub" style="padding:2px 14px;display:flex"><span style="flex:1">${new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' })}</span><a href="javascript:void 0" id="arrange">Arrange</a></div>`;
-  if (!dbx && !all.length) h += `<div class="panel"><h3>Welcome</h3><div class="sub">Start by opening <a href="#/library">Library</a> (every anime with an English dub) or <a href="#/shows">Shows</a> (dubs airing now) and pick a status for a show. Already use Dub Tracker elsewhere? <a href="#/backup">Link Dropbox or import a backup</a>.</div></div>`;
+  let h = `<div class="sub" style="padding:2px 14px;display:flex"><span style="flex:1">${new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' })}</span>${genreSelect(homeGenre, 'data-hgenre')}&nbsp;&nbsp;<a href="javascript:void 0" id="arrange" style="align-self:center">Arrange</a></div>`;
+  if (!dbx && !all.length) h += `<div class="panel"><h3>Welcome</h3><div class="sub">Start in <a href="#/library">Discover</a>: search every anime with an English dub (or see what's airing now) and pick a status for a show. Already use Dub Tracker elsewhere? <a href="#/backup">Link Dropbox or import a backup</a>.</div></div>`;
   h += firstRunHtml();
   for (const id of L.order) {
     const collapsed = L.collapsed.includes(id);
@@ -254,8 +297,10 @@ function pageHome() {
     if (items) {
       const isSched = id === 'today' || id === 'previous';
       items = items.filter(e => isSched ? svcOk(id, { key: e.showKey }) : svcOk(id, e));
-      items = isSched ? sortList(items, by, asc, { Date: s => s.air, Name: s => s.title.toLowerCase() })
-        : sortList(items, by, asc, { 'Next episode': e => (nextFor(e.key) || { air: 9e15 }).air, Availability: e => (sched.some(s => s.showKey === e.key && mine.has(s.service)) ? 0 : 1), Name: e => (e.title || titleOf(e.media)).toLowerCase(), 'Date added': e => e.at });
+      items = items.filter(e => genreOk(homeGenre, e.malId));
+      if (by === 'Genre') loadCatalog();
+      items = isSched ? sortList(items, by, asc, { Date: s => s.air, Name: s => s.title.toLowerCase(), Genre: s => genreKey(s.malId) + '|' + s.title.toLowerCase() })
+        : sortList(items, by, asc, { Genre: e => genreKey(e.malId) + '|' + (e.title || titleOf(e.media)).toLowerCase(), 'Next episode': e => (nextFor(e.key) || { air: 9e15 }).air, Availability: e => (sched.some(s => s.showKey === e.key && mine.has(s.service)) ? 0 : 1), Name: e => (e.title || titleOf(e.media)).toLowerCase(), 'Date added': e => e.at });
     }
     const n = items ? items.length : all.filter(e => e.status === (id === 'watched' ? ST.WATCHED : ST.NOT_FOR_ME)).length;
     h += `<div class="section-h" data-toggle="${id}"><span class="chev">${collapsed ? '▸' : '▾'}</span><h2>${SECTION_NAMES[id]}</h2><span class="sub">${n}${L.onMine.includes(id) ? ' · on my services' : ''}</span><span class="sp"></span>
@@ -277,10 +322,11 @@ function pageHome() {
   }
   view.innerHTML = h; bindClicks(view); bindFirstRun();
   view.querySelectorAll('[data-toggle]').forEach(el => el.onclick = e => { if (e.target.closest('select,button')) return; const id = el.dataset.toggle; const l = layout(); l.collapsed = l.collapsed.includes(id) ? l.collapsed.filter(x => x !== id) : [...l.collapsed, id]; setLayout(l); });
-  view.querySelectorAll('[data-sort]').forEach(el => el.onchange = () => { const id = el.dataset.sort, l = layout(); const asc = ['Name', 'Next episode', 'Availability'].includes(el.value) || (id === 'today' && el.value === 'Date'); l.sort = Object.assign({}, l.sort, { [id]: el.value + ':' + (asc ? 'asc' : 'desc') }); setLayout(l); });
+  view.querySelectorAll('[data-sort]').forEach(el => el.onchange = () => { const id = el.dataset.sort, l = layout(); const asc = ['Name', 'Genre', 'Next episode', 'Availability'].includes(el.value) || (id === 'today' && el.value === 'Date'); l.sort = Object.assign({}, l.sort, { [id]: el.value + ':' + (asc ? 'asc' : 'desc') }); setLayout(l); });
   view.querySelectorAll('[data-dir]').forEach(el => el.onclick = () => { const id = el.dataset.dir, l = layout(); const [by, asc] = sortOf(l, id); l.sort = Object.assign({}, l.sort, { [id]: by + ':' + (asc ? 'desc' : 'asc') }); setLayout(l); });
   view.querySelectorAll('[data-mine]').forEach(el => el.onclick = () => { const id = el.dataset.mine, l = layout(); l.onMine = l.onMine.includes(id) ? l.onMine.filter(x => x !== id) : [...l.onMine, id]; setLayout(l); });
   $('#arrange').onclick = arrangeDialog;
+  view.querySelectorAll('[data-hgenre]').forEach(el => el.onchange = () => { homeGenre.genre = el.value; sessionStorage.setItem('dt.homeGenre', el.value); render(); });
 }
 function arrangeDialog() {
   const l = layout();
@@ -297,7 +343,7 @@ function arrangeDialog() {
 
 let searchState = { q: '', results: [], busy: false };
 function pageSearch() {
-  setTitle('Find a show');
+  setTitle('Discover');
   view.innerHTML = `<form id="sf" style="padding:6px 12px"><input type="search" id="sq" placeholder="Search anime (AniList)" value="${esc(searchState.q)}" autofocus></form>
     <div class="sub" style="padding:0 14px">${searchState.busy ? 'Searching…' : searchState.results.length ? searchState.results.length + ' results' : 'Type a title and press Enter.'}</div>
     ${searchState.results.map(m => `<div class="row" data-go="#/show/${m.idMal}?k=${encodeURIComponent(keyForMal(m.idMal))}">${img(m.coverImage.medium)}<div class="grow"><div class="t ell">${esc(titleOf(m))}</div><div class="sub">${[m.format, m.seasonYear, m.episodes ? m.episodes + ' eps' : null].filter(Boolean).join(' · ')}</div></div></div>`).join('')}`;
@@ -308,7 +354,7 @@ function pageSearch() {
 }
 
 const actorCache = {};
-let actorSort = { by: 'In my lists', asc: false };
+let actorSort = { by: 'In my lists', asc: false, genre: '' };
 function pageActor(parts) {
   const id = +parts[1]; const a = actorCache[id];
   if (!a) {
@@ -319,29 +365,64 @@ function pageActor(parts) {
   setTitle(a.name.full);
   const myMal = new Set(Object.values(data.library).map(v => v.malId).filter(Boolean));
   let roles = a.characterMedia.edges.filter(e => e.node.idMal || e.node.id).map(e => ({ m: e.node, ch: (e.characters[0] || { name: {} }).name.full }));
-  roles = sortList(roles, actorSort.by, actorSort.asc, { 'In my lists': r => (myMal.has(r.m.idMal) ? 1e5 : 0) + (r.m.seasonYear || r.m.startDate.year || 0), Year: r => r.m.seasonYear || r.m.startDate.year || 0, Name: r => titleOf(r.m).toLowerCase() });
+  roles = roles.filter(r => genreOk(actorSort, r.m.idMal));
+  roles = sortList(roles, actorSort.by, actorSort.asc, { 'In my lists': r => (myMal.has(r.m.idMal) ? 1e5 : 0) + (r.m.seasonYear || r.m.startDate.year || 0), Year: r => r.m.seasonYear || r.m.startDate.year || 0, Name: r => titleOf(r.m).toLowerCase(), Genre: r => genreKey(r.m.idMal) + '|' + titleOf(r.m).toLowerCase() });
   const fav = !!data.favActors[String(id)];
   const bio = (a.description || '').replace(/__|\*\*|~!|!~/g, '').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1');
   view.innerHTML = `<div style="display:flex;gap:14px;padding:12px">${img(a.image.large, 'poster big')}<div style="flex:1;min-width:0"><div style="display:flex;align-items:center;gap:8px"><h2 style="margin:0;font-size:20px;flex:1">${esc(a.name.full)}</h2><span class="star ${fav ? 'on' : ''}" id="fava" title="Favorite voice actor">${fav ? '★' : '☆'}</span></div>
      <div class="sub">${roles.length} recent anime roles · ${roles.filter(r => myMal.has(r.m.idMal)).length} in your lists</div><div class="sub" style="margin-top:6px;max-height:9em;overflow:hidden">${esc(bio.slice(0, 600))}</div></div></div>
-    <div class="chips"><span class="sub">Sort</span>${['In my lists', 'Year', 'Name'].map(o => `<button class="chip ${actorSort.by === o ? 'on' : ''}" data-by="${o}">${o}${actorSort.by === o ? (actorSort.asc ? ' ↑' : ' ↓') : ''}</button>`).join('')}</div>
+    <div class="chips"><span class="sub">Sort</span>${['In my lists', 'Year', 'Name', 'Genre'].map(o => `<button class="chip ${actorSort.by === o ? 'on' : ''}" data-by="${o}">${o}${actorSort.by === o ? (actorSort.asc ? ' ↑' : ' ↓') : ''}</button>`).join('')}${genreSelect(actorSort)}</div>
     ${roles.map(r => { const k = r.m.idMal && Object.entries(data.library).find(([, v]) => v.malId === r.m.idMal); return `<div class="row" ${r.m.idMal ? `data-go="#/show/${r.m.idMal}?k=${encodeURIComponent(keyForMal(r.m.idMal))}"` : ''}><img class="poster" loading="lazy" src="${esc(r.m.coverImage.large || r.m.coverImage.medium)}" alt="" style="width:56px;height:80px"><div class="grow"><div class="t">${esc(titleOf(r.m))}</div><div class="sub">${[r.ch && 'as ' + r.ch, r.m.format, r.m.seasonYear].filter(Boolean).map(esc).join(' · ')}</div></div>${k ? `<span class="tag accent">${k[1].fav ? '★ ' : ''}${ST_LABEL[k[1].status] || 'Favorite'}</span>` : ''}</div>`; }).join('')}`;
   bindClicks(view);
-  $('#fava').onclick = () => toggleActor(id, a.name.full, a.image.large);
-  view.querySelectorAll('[data-by]').forEach(b => b.onclick = () => { if (actorSort.by === b.dataset.by) actorSort.asc = !actorSort.asc; else { actorSort.by = b.dataset.by; actorSort.asc = b.dataset.by === 'Name'; } render(); });
+  $('#fava').onclick = () => toggleActor(id, a.name.full, a.image.large); bindGenre(actorSort);
+  view.querySelectorAll('[data-by]').forEach(b => b.onclick = () => { if (actorSort.by === b.dataset.by) actorSort.asc = !actorSort.asc; else { actorSort.by = b.dataset.by; actorSort.asc = b.dataset.by === 'Name' || b.dataset.by === 'Genre'; } render(); });
 }
 
+// v7.2: an actor's English dub credits (up to 200, AniList), for "together" lists
+const credCache = {}, credBusy = {};
+const credPages = b => Array.from({ length: 8 }, (_, i) => b * 8 + i + 1).map(i => `p${i}:characterMedia(page:${i},perPage:25,sort:START_DATE_DESC){pageInfo{hasNextPage} edges{characters{name{full}} node{id idMal type title{english romaji} coverImage{medium} format seasonYear}}}`).join(' ');
+function loadCredits(id) {
+  if (credCache[id] || credBusy[id]) return credBusy[id];
+  return (credBusy[id] = (async () => {
+    const out = {}; let st = null;
+    for (let b = 0; b < 4; b++) {   // 8 pages of 25 per request, up to 800 roles (prolific actors like Christopher Sabat have 300+)
+      const d = await anilist(`query($id:Int){Staff(id:$id){id name{full} image{medium} ${credPages(b)}}}`, { id }); st = d.Staff; let more = false;
+      for (let i = b * 8 + 1; i <= b * 8 + 8; i++) { const pg = st['p' + i]; if (!pg) continue; more = pg.pageInfo.hasNextPage;
+        for (const e of pg.edges || []) { if (e.node.type !== 'ANIME') continue; const x = out[e.node.id] = out[e.node.id] || { m: e.node, ch: [] }; for (const c of e.characters || []) if (c && !x.ch.includes(c.name.full)) x.ch.push(c.name.full); } }
+      if (!more) break;
+    }
+    credCache[id] = { id, name: st.name.full, img: st.image && st.image.medium, byMedia: out }; delete credBusy[id]; render(); return credCache[id];
+  })().catch(e => { delete credBusy[id]; toast(e.message); }));
+}
+/** Shows every given actor is in (English dub roles), split by whether you've watched them. */
+function togetherOf(ids) {
+  const cs = ids.map(i => credCache[i]); if (cs.some(c => !c)) return null;
+  const common = Object.keys(cs[0].byMedia).filter(mid => cs.every(c => c.byMedia[mid]));
+  const seen = new Set(Object.values(data.library).filter(v => v.malId && (v.status === ST.WATCHED || v.status === ST.WATCHING)).map(v => v.malId));
+  const rows = common.map(mid => ({ m: cs[0].byMedia[mid].m, chars: cs.map(c => c.byMedia[mid].ch.join(' / ')) })).sort((a, b) => (b.m.seasonYear || 0) - (a.m.seasonYear || 0));
+  return { watched: rows.filter(r => seen.has(r.m.idMal)), notWatched: rows.filter(r => !seen.has(r.m.idMal)) };
+}
+function togetherRow(r, names) {
+  const li = r.m.idMal && data.library[keyForMal(r.m.idMal)];
+  return `<div class="row" ${r.m.idMal ? `data-go="#/show/${r.m.idMal}?k=${encodeURIComponent(keyForMal(r.m.idMal))}"` : ''}>${img(r.m.coverImage && r.m.coverImage.medium)}<div class="grow"><div class="t ell">${esc(titleOf(r.m))}</div><div class="sub">${[fmtLabel(r.m.format), r.m.seasonYear, li && ST_LABEL[li.status]].filter(Boolean).map(esc).join(' · ')}</div>${names.map((n, i) => `<div class="sub ell">${esc(n.split(' ')[0])} as ${esc(r.chars[i] || '?')}</div>`).join('')}</div></div>`;
+}
 let pairList = [], pairInfo = {};
 function pairDialog(p) {
   const d = $('#dlg'), ch = (t, id) => ((pairInfo[t] && pairInfo[t].chars[id]) || []).join(' / ') || '?';
   d.innerHTML = `<div class="dlg-in"><div style="display:flex;align-items:center;gap:8px"><img class="avatar" src="${esc(p.a.img || '')}" alt="" data-go="#/actor/${p.a.id}"><img class="avatar" style="margin-left:-18px" src="${esc(p.b.img || '')}" alt="" data-go="#/actor/${p.b.id}"><h3 style="margin:0">${esc(p.a.name)} + ${esc(p.b.name)}</h3></div>
     <div class="sub" style="margin:6px 0">${p.shows.length} shows together · tap a show to open it, a face to open the actor</div>
     ${p.shows.map(t => { const si = pairInfo[t] || {}; const m = si.malId && mediaCache[si.malId]; return `<div class="row" ${si.malId ? `data-go="#/show/${si.malId}?k=${encodeURIComponent(keyForMal(si.malId))}"` : ''}>${img(m && m.coverImage && m.coverImage.medium)}<div class="grow"><div class="t ell">${esc(t)}</div><div class="sub">${esc(p.a.name)} as ${esc(ch(t, p.a.id))}</div><div class="sub">${esc(p.b.name)} as ${esc(ch(t, p.b.id))}</div></div></div>`; }).join('')}
+    <h3 style="margin:16px 0 2px">Together, not watched yet</h3><div id="pairnw"><div class="sub">Loading both actors' roles…</div></div>
     <div style="margin-top:10px"><button id="dc">Close</button></div></div>`;
   d.hidden = false; bindClicks(d); d.querySelectorAll('[data-go]').forEach(x => x.addEventListener('click', () => d.hidden = true));
   $('#dc').onclick = () => d.hidden = true;
+  const fill = () => { const el = $('#pairnw'); if (!el || d.hidden) return; const t = togetherOf([p.a.id, p.b.id]); if (!t) return;
+    const shared = new Set(p.shows.map(x => pairInfo[x] && pairInfo[x].malId).filter(Boolean)); const rows = t.notWatched.filter(r => !shared.has(r.m.idMal));
+    el.innerHTML = `<div class="sub" style="margin-bottom:4px">Other shows they're both in (English dub) that you haven't watched.</div>` + (rows.map(r => togetherRow(r, [p.a.name, p.b.name])).join('') || '<div class="sub">None — you\'ve seen everything they did together.</div>');
+    bindClicks(el); el.querySelectorAll('[data-go]').forEach(x => x.addEventListener('click', () => d.hidden = true)); };
+  Promise.all([loadCredits(p.a.id), loadCredits(p.b.id)]).then(fill);
 }
-let vaState = { seg: 0, q: '', results: null, searchErr: false, watching: false, watched: false, gender: 'All', main: false, pairs: false, by: 'Shows', asc: false, favBy: 'Date added', favAsc: false, loading: null };
+let vaState = { seg: 0, q: '', results: null, chars: [], pick: [], searchErr: false, watching: false, watched: false, gender: 'All', main: false, pairs: false, by: 'Shows', asc: false, favBy: 'Date added', favAsc: false, loading: null };
 const castQueue = [];
 async function loadCasts(ids) {
   for (const id of ids) if (id && !castCache[id] && !castQueue.includes(id)) castQueue.push(id);
@@ -355,11 +436,13 @@ async function loadCasts(ids) {
 const ROLE_PAGES = [1, 2, 3, 4, 5, 6, 7, 8].map(p => `c${p}:characters(page:${p},perPage:25){edges{id}}`).join(' ');
 let vaSearchT = null, vaSearchSeq = 0;
 function vaSearch(q) {
-  vaState.q = q; clearTimeout(vaSearchT); vaState.results = null; vaState.searchErr = false;
+  vaState.q = q; clearTimeout(vaSearchT); vaState.results = null; vaState.chars = []; vaState.searchErr = false;
   if (!q.trim()) { vaBody(); return; }
   vaBody();
   const seq = ++vaSearchSeq;
   vaSearchT = setTimeout(async () => {
+    anilist(`query($q:String){Page(perPage:12){characters(search:$q,sort:[SEARCH_MATCH,FAVOURITES_DESC]){id name{full} image{medium} media(perPage:8,sort:[POPULARITY_DESC],type:ANIME){edges{node{id idMal title{english romaji} seasonYear} voiceActors(language:ENGLISH){id name{full} image{medium} favourites}}}}}}`, { q: q.trim() })
+      .then(d => { if (seq !== vaSearchSeq) return; vaState.chars = d.Page.characters.map(c => ({ id: c.id, name: c.name.full, img: c.image && c.image.medium, roles: c.media.edges.map(e => ({ m: e.node, vas: [...e.voiceActors].sort((a, b) => (b.favourites || 0) - (a.favourites || 0)) })).filter(r => r.vas.length) })).filter(c => c.roles.length); if (location.hash.startsWith('#/va')) vaBody(); }, () => { });
     try {
       const d = await anilist(`query($q:String){Page(perPage:15){staff(search:$q,sort:[SEARCH_MATCH]){id name{full} image{medium} languageV2 ${ROLE_PAGES}}}}`, { q: q.trim() });
       if (seq !== vaSearchSeq) return;
@@ -368,6 +451,7 @@ function vaSearch(q) {
     if (location.hash.startsWith('#/va')) vaBody();
   }, 450);
 }
+function togglePick(id, name, img) { const P = vaState.pick; const i = P.findIndex(x => x.id === id); if (i >= 0) P.splice(i, 1); else { P.push({ id, name, img }); loadCredits(id); } }
 const rolesLabel = n => n >= 200 ? '200+ dub roles' : n === 1 ? '1 dub role' : n + ' dub roles';
 const favDisc = ls.get('dt.vadisc', {});   // per favorite actor: { at, recent:[...], top:[malId] }, 1-day cache
 let favDiscLoading = false;
@@ -431,9 +515,9 @@ function discoverHtml() {
   return h;
 }
 function pageVA() {
-  setTitle('Voice actors');
+  setTitle('Discover');
   if (!$('#vaq')) {
-    view.innerHTML = `<div style="padding:6px 12px"><input type="search" id="vaq" placeholder="Search English voice actors" autocomplete="off"></div><div id="vabody"></div>`;
+    view.innerHTML = `<div style="padding:6px 12px"><input type="search" id="vaq" placeholder="Search voice actors or characters" autocomplete="off"></div><div id="vabody"></div>`;
     $('#vaq').value = vaState.q;
     $('#vaq').addEventListener('input', e => vaSearch(e.target.value));
   }
@@ -446,19 +530,35 @@ function vaBody() {
   if (S.q.trim()) {
     const r = S.results;
     if (!r) h = '<div class="hint">Searching…</div>';
-    else if (!r.length) h = `<div class="hint">${S.searchErr ? "Couldn't reach AniList. Try again in a moment." : 'No English voice actors match.'}</div>`;
-    else h = r.map(a => `<div class="row" data-go="#/actor/${a.id}"><img class="avatar" loading="lazy" src="${esc(a.img || '')}" alt=""><div class="grow"><div class="t">${esc(a.name)}</div><div class="sub">${rolesLabel(a.roles)}</div></div><span class="star ${data.favActors[a.id] ? 'on' : ''}" data-act data-sfav="${a.id}">${data.favActors[a.id] ? '★' : '☆'}</span></div>`).join('') + '<div class="hint" style="font-size:11px">Search and role counts from AniList.</div>';
+    else if (!r.length && !S.chars.length) h = `<div class="hint">${S.searchErr ? "Couldn't reach AniList. Try again in a moment." : 'No English voice actors or characters match.'}</div>`;
+    else {
+      if (S.chars.length) h += `<div class="dhead"><div class="t">Characters</div><div class="sub">Who voiced them in the English dub — tap the actor or the show</div></div>` + S.chars.slice(0, 6).map(c => `<div class="chcard"><div class="hd"><img class="avatar" loading="lazy" src="${esc(c.img || '')}" alt="">${esc(c.name)}</div>${c.roles.slice(0, 5).map(rl => `<div class="rl"><div class="show" ${rl.m.idMal ? `data-go="#/show/${rl.m.idMal}?k=${encodeURIComponent(keyForMal(rl.m.idMal))}"` : ''}><div class="ell" style="font-size:13px;font-weight:600">${esc(titleOf(rl.m))}</div><div class="sub">${rl.m.seasonYear || ''}</div></div>${rl.vas.slice(0, 2).map(v => `<span class="va" data-go="#/actor/${v.id}">${esc(v.name.full.trim())}<img loading="lazy" src="${esc((v.image && v.image.medium) || '')}" alt=""></span>`).join(' ')}</div>`).join('')}</div>`).join('');
+      if (r.length) h += `<div class="dhead"><div class="t">Voice actors</div><div class="sub">☆ favorite · ⊕ add to Together</div></div>` + r.map(a => `<div class="row" data-go="#/actor/${a.id}"><img class="avatar" loading="lazy" src="${esc(a.img || '')}" alt=""><div class="grow"><div class="t">${esc(a.name)}</div><div class="sub">${rolesLabel(a.roles)}</div></div><span class="addt ${S.pick.some(x => x.id === a.id) ? 'on' : ''}" data-act data-pick="${a.id}" title="Add to Together">${S.pick.some(x => x.id === a.id) ? '⊖' : '⊕'}</span><span class="star ${data.favActors[a.id] ? 'on' : ''}" data-act data-sfav="${a.id}">${data.favActors[a.id] ? '★' : '☆'}</span></div>`).join('');
+      if (S.pick.length) h += `<div class="hint" style="color:var(--accent)">Together: ${S.pick.map(x => esc(x.name)).join(', ')} — clear the search and open the Together tab.</div>`;
+      h += '<div class="hint" style="font-size:11px">Search, characters and role counts from AniList.</div>';
+    }
     body.innerHTML = h; bindClicks(body);
+    body.querySelectorAll('[data-pick]').forEach(b => b.onclick = e => { e.stopPropagation(); const a = r.find(x => x.id === +b.dataset.pick); togglePick(a.id, a.name, a.img); vaBody(); });
     body.querySelectorAll('[data-sfav]').forEach(b => b.onclick = e => { e.stopPropagation(); const a = r.find(x => x.id === +b.dataset.sfav); toggleActor(a.id, a.name, a.img); });
     return;
   }
-  h = `<div class="seg"><button data-seg="0" class="${S.seg === 0 ? 'on' : ''}">Discover</button><button data-seg="1" class="${S.seg === 1 ? 'on' : ''}">Favorites</button><button data-seg="2" class="${S.seg === 2 ? 'on' : ''}">Correlations</button></div>`;
+  h = `<div class="seg"><button data-seg="0" class="${S.seg === 0 ? 'on' : ''}">Discover</button><button data-seg="1" class="${S.seg === 1 ? 'on' : ''}">Favorites</button><button data-seg="2" class="${S.seg === 2 ? 'on' : ''}">Correlations</button><button data-seg="3" class="${S.seg === 3 ? 'on' : ''}">Together</button></div>`;
   if (S.seg === 0) h += discoverHtml();
   else if (S.seg === 1) {
     const favs = sortList(Object.values(data.favActors || {}), S.favBy, S.favAsc, { 'Date added': a => a.at, Name: a => a.name.toLowerCase() });
     h += `<div class="chips"><span class="sub">Sort</span>${['Date added', 'Name'].map(o => `<button class="chip ${S.favBy === o ? 'on' : ''}" data-fby="${o}">${o}${S.favBy === o ? (S.favAsc ? ' ↑' : ' ↓') : ''}</button>`).join('')}</div>`;
     h += favs.length ? favs.map(a => `<div class="row" data-go="#/actor/${a.id}"><img class="avatar" src="${esc(a.image || '')}" alt=""><div class="grow"><div class="t">${esc(a.name)}</div><div class="sub">Added ${fmtDate(a.at)}</div></div><span class="star on" data-act data-unfav="${a.id}">★</span></div>`).join('')
       : `<div class="hint">No favorite voice actors yet. Open a show, tap a voice actor in the English dub cast, then tap ☆ on their page.</div>`;
+  } else if (S.seg === 3) {
+    const favs = Object.values(data.favActors || {}).filter(f => !S.pick.some(x => x.id === +f.id)).sort((a, b) => a.name.localeCompare(b.name));
+    h += `<div class="hint">Pick two or more voice actors to see every show they're all in (English dub). Add actors with ⊕ in search results, or tap your favorites below.</div>
+      <div class="chips">${S.pick.map(x => `<span class="pick on" data-unpick="${x.id}"><img src="${esc(x.img || '')}" alt="">${esc(x.name)} ✕</span>`).join('')}${favs.map(f => `<span class="pick" data-fpick="${f.id}"><img src="${esc(f.image || '')}" alt="">+ ${esc(f.name)}</span>`).join('')}</div>`;
+    if (S.pick.length < 2) h += '<div class="hint">Pick at least two actors.</div>';
+    else { S.pick.forEach(x => loadCredits(x.id)); const t = togetherOf(S.pick.map(x => x.id)), names = S.pick.map(x => x.name);
+      if (!t) h += `<div class="hint">Loading roles…</div>`;
+      else if (!t.watched.length && !t.notWatched.length) h += `<div class="hint">No show has all ${S.pick.length} of them.</div>`;
+      else h += dHead(`Watched (${t.watched.length})`, 'In your lists as Watched or Currently watching') + (t.watched.map(r => togetherRow(r, names)).join('') || '<div class="hint">None yet.</div>')
+        + dHead(`Not watched yet (${t.notWatched.length})`, "Shows they're all in that you haven't watched") + t.notWatched.map(r => togetherRow(r, names)).join(''); }
   } else {
     const scope = Object.values(data.library).filter(v => v.malId && v.status !== ST.NOT_FOR_ME && (v.fav || (S.watching && v.status === ST.WATCHING) || (S.watched && v.status === ST.WATCHED)));
     const ids = [...new Set(scope.map(v => v.malId))];
@@ -488,6 +588,8 @@ function vaBody() {
   body.querySelectorAll('[data-pair]').forEach(r => r.onclick = () => pairDialog(pairList[+r.dataset.pair]));
   const view = body;
   view.querySelectorAll('[data-seg]').forEach(b => b.onclick = () => { S.seg = +b.dataset.seg; render(); });
+  view.querySelectorAll('[data-unpick]').forEach(b => b.onclick = () => { const x = S.pick.find(y => y.id === +b.dataset.unpick); togglePick(x.id, x.name, x.img); render(); });
+  view.querySelectorAll('[data-fpick]').forEach(b => b.onclick = () => { const f = data.favActors[b.dataset.fpick]; togglePick(+f.id, f.name, f.image); render(); });
   view.querySelectorAll('[data-unfav]').forEach(b => b.onclick = () => { const a = data.favActors[b.dataset.unfav]; toggleActor(a.id, a.name, a.image); });
   view.querySelectorAll('[data-fby]').forEach(b => b.onclick = () => { if (S.favBy === b.dataset.fby) S.favAsc = !S.favAsc; else { S.favBy = b.dataset.fby; S.favAsc = S.favBy === 'Name'; } render(); });
   view.querySelectorAll('[data-vby]').forEach(b => b.onclick = () => { if (S.by === b.dataset.vby) S.asc = !S.asc; else { S.by = b.dataset.vby; S.asc = S.by === 'Name'; } render(); });
@@ -529,17 +631,34 @@ function allSched() {
   }
   out.sort((a, b) => a.air - b.air); schedMemo = out; schedMemoKey = key; return out;
 }
+const GENRES = ['Action', 'Adventure', 'Comedy', 'Drama', 'Ecchi', 'Fantasy', 'Horror', 'Mahou Shoujo', 'Mecha', 'Music', 'Mystery', 'Psychological', 'Romance', 'Sci-Fi', 'Slice of Life', 'Sports', 'Supernatural', 'Thriller'];
+/** Genres for a show: the bundled dub catalog (AniList genres), else the AniList media cache. */
+const genresOf = malId => (malId && ((catalogData && catalogData.byMal[malId] && catalogData.byMal[malId].g) || (mediaCache[malId] && mediaCache[malId].genres))) || [];
+const genreKey = malId => { const g = genresOf(malId); return g.length ? [...g].sort().join(',') : '~'; };
+const genreOk = (S, malId) => !S.genre || genresOf(malId).includes(S.genre);
+/** Genre filter as a compact select; loads the catalog (genres) the first time a genre sort/filter is used. */
+function genreSelect(S, attr = 'data-genre') { if (S.genre || S.by === 'Genre') loadCatalog(); return `<select class="gsel" ${attr} aria-label="Genre"><option value="">Any genre</option>${GENRES.map(g => `<option ${S.genre === g ? 'selected' : ''}>${g}</option>`).join('')}</select>`; }
+function bindGenre(S, attr = 'data-genre') { view.querySelectorAll(`[${attr}]`).forEach(el => el.onchange = () => { S.genre = el.value; if (S.limit) S.limit = 120; render(); }); }
 const coverFor = (malId, fallback) => (malId && mediaCache[malId] && mediaCache[malId].coverImage && mediaCache[malId].coverImage.medium) || (catalogData && malId && catalogData.byMal[malId] && catalogData.byMal[malId].c) || fallback || null;
-const svcChips = list => (list || []).slice(0, 4).map(s => `<span class="tag svc">${esc(s.name)}</span>`).join('');
+const SVC_COLOR = { Crunchyroll: '#F47521', Netflix: '#E50914', Hulu: '#1CE783', HIDIVE: '#00AEEF', 'Prime Video': '#00A8E1', 'Amazon Prime Video': '#00A8E1', 'Disney+': '#113CCF', 'Disney Plus': '#113CCF', Max: '#5822B4', 'Apple TV': '#8E8E93', YouTube: '#FF0000', 'Tubi TV': '#FA382F', Tubi: '#FA382F', Hoopla: '#2E6BD9', 'Pluto TV': '#2D2D8F', 'Bilibili TV': '#00A1D6', 'Adult Swim': '#444', Funimation: '#5B0BB5', 'RetroCrush': '#E24D2B', Peacock: '#222', 'Paramount+': '#0064FF' };
+const SVC_MONO = { Crunchyroll: 'CR', Netflix: 'N', Hulu: 'H', HIDIVE: 'HD', 'Prime Video': 'P', 'Amazon Prime Video': 'P', 'Disney+': 'D+', 'Disney Plus': 'D+', Max: 'M', 'Apple TV': 'tv', YouTube: '▶', 'Tubi TV': 'T', Tubi: 'T', 'Pluto TV': 'PL', 'Bilibili TV': 'B', 'Paramount+': 'P+' };
+const svcColor = n => SVC_COLOR[n] || SVC_COLOR[(n || '').replace(/\s*\(.*\)$/, '')] || '#616175';
+const svcMono = n => SVC_MONO[n] || (n || '?').replace(/[^A-Za-z0-9]/g, '').slice(0, 2) || '?';
+/** One consistent service badge (logo tile + name, rounded, thin brand outline) used everywhere. */
+function svcBadge(name, opt = {}) {
+  const tag = opt.url ? 'a' : 'span', mine = (data.myProviders || []).includes(name);
+  return `<${tag} class="svcb ${opt.large ? 'lgx' : ''} ${opt.large && mine ? 'mine' : ''}" style="--bc:${svcColor(name)}" ${opt.url ? `href="${esc(opt.url)}" target="_blank" rel="noopener"` : ''}><span class="lg">${esc(svcMono(name))}</span>${esc(name)}</${tag}>`;
+}
+const svcChips = list => { const l = list || []; return l.length ? `<div class="svcrow">${l.slice(0, 4).map(s => svcBadge(s.name)).join('')}${l.length > 4 ? `<span class="svcb more">+${l.length - 4}</span>` : ''}</div>` : ''; };
 
 // ---------------- Schedule (list) ----------------
-let schedState = { q: '', svc: '', mine: false, kind: 'episodes', past: false, by: 'Date', asc: true };
+let schedState = { q: '', svc: '', mine: false, kind: 'episodes', past: false, by: 'Date', asc: true, genre: '' };
 function svcFilterChips(all, cur, attr) {
-  return `<div class="chips"><button class="chip ${!cur ? 'on' : ''}" ${attr}="">All services</button>${all.map(s => `<button class="chip ${cur === s ? 'on' : ''}" ${attr}="${esc(s)}">${esc(s)}</button>`).join('')}</div>`;
+  return `<div class="chips"><button class="chip ${!cur ? 'on' : ''}" ${attr}="">All services</button>${all.map(s => `<button class="chip ${cur === s ? 'on' : ''}" ${attr}="${esc(s)}" style="display:inline-flex;align-items:center;gap:6px"><span class="svcb" style="--bc:${svcColor(s)};padding:0;border:0;background:none;height:auto"><span class="lg">${esc(svcMono(s))}</span></span>${esc(s)}</button>`).join('')}</div>`;
 }
 const isMine = key => { const v = data.library[key]; return !!v && v.status !== ST.NOT_FOR_ME; };
 function pageSchedule() {
-  setTitle('Dub schedule'); loadFeed();
+  setTitle('Schedule'); loadFeed();
   const S = schedState, now = Date.now();
   let h = `<div style="padding:6px 12px"><input type="search" id="schq" placeholder="Search the schedule" value="${esc(S.q)}"></div>
     <div class="chips">${[['episodes', 'Dub episodes'], ['lineup', 'Upcoming & announced']].map(([k, l]) => `<button class="chip ${S.kind === k ? 'on' : ''}" data-kind="${k}">${l}</button>`).join('')}
@@ -548,11 +667,12 @@ function pageSchedule() {
   if (S.kind === 'episodes') {
     let s = allSched().filter(e => e.air >= (S.past ? now - 7 * 86400000 : now - 86400000));
     const svcs = [...new Set(s.flatMap(e => e.services.map(x => x.name)))].sort((a, b) => SVC_RANK(a) - SVC_RANK(b));
-    s = s.filter(e => (!S.svc || e.services.some(x => x.name === S.svc)) && (!S.mine || isMine(e.showKey)) && (!S.q || e.title.toLowerCase().includes(S.q.toLowerCase())) && !(data.library[e.showKey] && data.library[e.showKey].status === ST.NOT_FOR_ME));
-    s = sortList(s, S.by, S.asc, { Date: e => e.air, Title: e => e.title.toLowerCase(), Service: e => SVC_RANK(e.service) * 1e13 + e.air });
-    h += svcFilterChips(svcs, S.svc, 'data-ssvc') + sortChips(['Date', 'Title', 'Service'], S, 'data-sby');
+    s = s.filter(e => genreOk(S, e.malId) && (!S.svc || e.services.some(x => x.name === S.svc)) && (!S.mine || isMine(e.showKey)) && (!S.q || e.title.toLowerCase().includes(S.q.toLowerCase())) && !(data.library[e.showKey] && data.library[e.showKey].status === ST.NOT_FOR_ME));
+    s = sortList(s, S.by, S.asc, { Date: e => e.air, Title: e => e.title.toLowerCase(), Service: e => SVC_RANK(e.service) * 1e13 + e.air, Genre: e => genreKey(e.malId) + '|' + e.title.toLowerCase() });
+    h += svcFilterChips(svcs, S.svc, 'data-ssvc') + sortChips(['Date', 'Title', 'Service', 'Genre'], S, 'data-sby').replace('</div>', genreSelect(S) + '</div>');
     let day = '';
     for (const e of s.slice(0, 400)) {
+      if (S.by === 'Genre') { const g = genresOf(e.malId)[0] || 'Other'; if (g !== day) { day = g; h += `<div class="dayh">${esc(g)}</div>`; } }
       if (S.by === 'Date') { const d = new Date(e.air).toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' }); if (d !== day) { day = d; h += `<div class="dayh">${d}</div>`; } }
       h += schedRow(e);
     }
@@ -560,9 +680,9 @@ function pageSchedule() {
   } else {
     let l = ((feedData && feedData.lineup) || []).filter(x => x.status !== 'released');
     const svcs = [...new Set(l.flatMap(e => e.services.map(x => x.name)))].filter(regionOk).sort((a, b) => SVC_RANK(a) - SVC_RANK(b));
-    l = l.filter(x => (!S.svc || x.services.some(y => y.name === S.svc)) && (!S.q || (x.name || x.title).toLowerCase().includes(S.q.toLowerCase())) && (!S.mine || (x.malId && isMine(keyForMal(x.malId)))));
-    l = sortList(l, S.by === 'Service' ? 'Date' : S.by, S.asc, { Date: x => x.date || 9e15, Title: x => (x.name || x.title).toLowerCase() });
-    h += svcFilterChips(svcs, S.svc, 'data-ssvc') + sortChips(['Date', 'Title'], S, 'data-sby');
+    l = l.filter(x => genreOk(S, x.malId) && (!S.svc || x.services.some(y => y.name === S.svc)) && (!S.q || (x.name || x.title).toLowerCase().includes(S.q.toLowerCase())) && (!S.mine || (x.malId && isMine(keyForMal(x.malId)))));
+    l = sortList(l, S.by === 'Service' ? 'Date' : S.by, S.asc, { Date: x => x.date || 9e15, Title: x => (x.name || x.title).toLowerCase(), Genre: x => genreKey(x.malId) + '|' + (x.name || x.title).toLowerCase() });
+    h += svcFilterChips(svcs, S.svc, 'data-ssvc') + sortChips(['Date', 'Title', 'Genre'], S, 'data-sby').replace('</div>', genreSelect(S) + '</div>');
     h += l.map(x => `<div class="row" ${x.malId ? `data-go="${showLink(keyForMal(x.malId), x.malId)}"` : ''}>${img(coverFor(x.malId, x.cover || x.img))}<div class="grow"><div class="t ell">${esc(x.name || x.title)}</div><div class="sub">${x.status === 'airing' ? 'Dub airing now' : x.date ? 'Dub from ' + fmtDate(x.date) : 'Dub announced'}</div><div>${svcChips(x.services.filter(s => regionOk(s.name)))}</div></div></div>`).join('') || '<div class="hint">Nothing announced.</div>';
   }
   h += `<div class="hint" style="font-size:11px">Schedule from english-dubbed.com${data.dubSchedule && data.dubSchedule.length ? ' and your Android app' : ''} · updated ${feedData.updated ? fmtWhen(feedData.updated) : '—'}.</div>`;
@@ -576,7 +696,7 @@ function sortChips(opts, S, attr) { return `<div class="chips"><span class="sub"
 function bindSortChips(S, attr, ascDefault) { view.querySelectorAll(`[${attr}]`).forEach(b => b.onclick = () => { const v = b.getAttribute(attr); if (S.by === v) S.asc = !S.asc; else { S.by = v; S.asc = ascDefault(v); } render(); }); }
 function bindSearch(id, S) { const q = $('#' + id); if (!q) return; q.oninput = () => { S.q = q.value; const pos = q.selectionStart; renderNow(); const n = $('#' + id); n.focus(); n.setSelectionRange(pos, pos); }; }
 function bindSched() {
-  bindClicks(view); const S = schedState; bindSearch('schq', S);
+  bindClicks(view); const S = schedState; bindSearch('schq', S); bindGenre(S);
   view.querySelectorAll('[data-kind]').forEach(b => b.onclick = () => { S.kind = b.dataset.kind; S.svc = ''; render(); });
   view.querySelectorAll('[data-tg]').forEach(b => b.onclick = () => { S[b.dataset.tg] = !S[b.dataset.tg]; render(); });
   view.querySelectorAll('[data-ssvc]').forEach(b => b.onclick = () => { S.svc = b.dataset.ssvc; render(); });
@@ -586,7 +706,7 @@ function bindSched() {
 // ---------------- Calendar (week / month) ----------------
 let calState = { mode: 'week', off: 0, day: null, mine: false };
 function pageCalendar() {
-  setTitle('Calendar'); loadFeed();
+  setTitle('Schedule'); loadFeed();
   const S = calState, s = allSched().filter(e => (!S.mine || isMine(e.showKey)) && !(data.library[e.showKey] && data.library[e.showKey].status === ST.NOT_FOR_ME));
   const d0 = new Date(); d0.setHours(0, 0, 0, 0);
   const dayKey = t => { const d = new Date(t); d.setHours(0, 0, 0, 0); return d.getTime(); };
@@ -617,9 +737,9 @@ function pageCalendar() {
 }
 
 // ---------------- Shows (every show with current or upcoming dub activity) ----------------
-let showsState = { q: '', kind: 'all', svc: '', by: 'Latest dub', asc: false };
+let showsState = { q: '', kind: 'all', svc: '', by: 'Latest dub', asc: false, genre: '' };
 function pageShows() {
-  setTitle('Shows'); loadFeed();
+  setTitle('Discover'); loadFeed();
   if (!feedData) { view.innerHTML = '<div class="hint">Loading…</div>'; return; }
   const S = showsState, now = Date.now(), g = {};
   for (const e of allSched()) { const k = e.malId || e.title.toLowerCase(); const x = g[k] = g[k] || { key: e.showKey, malId: e.malId, title: e.title, img: e.img, eps: [], services: new Map(), status: 'airing' }; x.eps.push(e); e.services.forEach(s => x.services.set(s.name, s)); }
@@ -627,26 +747,26 @@ function pageShows() {
     g[k] = { key: l.malId ? keyForMal(l.malId) : 't:' + l.title, malId: l.malId, title: l.name || l.title, img: l.cover || l.img, eps: [], services: new Map(l.services.filter(s => regionOk(s.name)).map(s => [s.name, s])), status: l.status === 'airing' ? 'airing' : 'upcoming', date: l.date }; }
   let list = Object.values(g).map(x => Object.assign(x, { next: x.eps.find(e => e.air > now), last: [...x.eps].reverse().find(e => e.air <= now), svcs: [...x.services.values()].sort((a, b) => SVC_RANK(a.name) - SVC_RANK(b.name)) }));
   const svcs = [...new Set(list.flatMap(x => x.svcs.map(s => s.name)))].sort((a, b) => SVC_RANK(a) - SVC_RANK(b));
-  list = list.filter(x => (S.kind === 'all' || (S.kind === 'mine' ? isMine(x.key) : x.status === S.kind)) && (!S.svc || x.services.has(S.svc)) && (!S.q || x.title.toLowerCase().includes(S.q.toLowerCase())));
-  list = sortList(list, S.by, S.asc, { 'Latest dub': x => x.last ? x.last.air : x.next ? 1 - x.next.air / 1e13 : x.date && x.date <= now ? x.date : 0, Name: x => x.title.toLowerCase(), 'Next dub': x => -(x.next ? x.next.air : 9e15) });
+  list = list.filter(x => genreOk(S, x.malId) && (S.kind === 'all' || (S.kind === 'mine' ? isMine(x.key) : x.status === S.kind)) && (!S.svc || x.services.has(S.svc)) && (!S.q || x.title.toLowerCase().includes(S.q.toLowerCase())));
+  list = sortList(list, S.by, S.asc, { 'Latest dub': x => x.last ? x.last.air : x.next ? 1 - x.next.air / 1e13 : x.date && x.date <= now ? x.date : 0, Name: x => x.title.toLowerCase(), 'Next dub': x => -(x.next ? x.next.air : 9e15), Genre: x => genreKey(x.malId) + '|' + x.title.toLowerCase() });
   let h = `<div style="padding:6px 12px"><input type="search" id="shq" placeholder="Search shows" value="${esc(S.q)}"></div>
     <div class="chips">${[['all', 'All'], ['airing', 'Airing'], ['upcoming', 'Upcoming & announced'], ['mine', 'My shows']].map(([k, l]) => `<button class="chip ${S.kind === k ? 'on' : ''}" data-sk="${k}">${l}</button>`).join('')}</div>
-    ${svcFilterChips(svcs, S.svc, 'data-shsvc')}${sortChips(['Latest dub', 'Next dub', 'Name'], S, 'data-shby')}<div class="sub" style="padding:0 14px">${list.length} shows</div>`;
+    ${svcFilterChips(svcs, S.svc, 'data-shsvc')}${sortChips(['Latest dub', 'Next dub', 'Name', 'Genre'], S, 'data-shby').replace('</div>', genreSelect(S) + '</div>')}<div class="sub" style="padding:0 14px">${list.length} shows</div>`;
   h += list.map(x => { const li = data.library[x.key];
     return `<div class="row" ${x.malId ? `data-go="${showLink(x.key, x.malId)}"` : ''}>${img(coverFor(x.malId, x.img))}<div class="grow"><div class="t ell">${esc(x.title)}</div>
       <div class="sub">${x.next ? 'Next: Ep ' + (x.next.ep || '?') + ' · ' + fmtWhen(x.next.air) : x.last ? 'Latest: Ep ' + (x.last.ep || '?') + ' · ' + fmtDate(x.last.air) : x.date ? 'Dub from ' + fmtDate(x.date) : 'Dub announced'}</div><div>${svcChips(x.svcs)}${li && li.status ? `<span class="tag accent">${ST_LABEL[li.status]}</span>` : ''}</div></div>
       ${x.malId ? `<span class="star ${li && li.fav ? 'on' : ''}" data-act data-shfav="${x.malId}" title="Favorite">${li && li.fav ? '★' : '☆'}</span>` : ''}</div>`; }).join('') || '<div class="hint">No shows match.</div>';
-  view.innerHTML = h; bindClicks(view); bindSearch('shq', S);
+  view.innerHTML = h; bindClicks(view); bindSearch('shq', S); bindGenre(S);
   view.querySelectorAll('[data-sk]').forEach(b => b.onclick = () => { S.kind = b.dataset.sk; render(); });
   view.querySelectorAll('[data-shsvc]').forEach(b => b.onclick = () => { S.svc = b.dataset.shsvc; render(); });
   view.querySelectorAll('[data-shfav]').forEach(b => b.onclick = () => { const m = +b.dataset.shfav, x = list.find(y => y.malId === m); toggleFav(x.key, x.title, m); });
-  bindSortChips(S, 'data-shby', v => v === 'Name');
+  bindSortChips(S, 'data-shby', v => v === 'Name' || v === 'Genre');
 }
 
 // ---------------- Library (every dubbed anime + your lists) ----------------
-let libState = { q: '', f: 'all', fmt: 'All', by: 'Popularity', asc: false, limit: 120 };
+let libState = { q: '', f: 'all', fmt: 'All', by: 'Popularity', asc: false, limit: 120, genre: '' };
 function pageLibrary() {
-  setTitle('Library'); loadCatalog();
+  setTitle('Discover'); loadCatalog();
   const S = libState, mine = libEntries();
   const fs = [['all', 'All dubbed anime'], ['lists', 'In my lists'], ['fav', '★ Favorites'], ['watching', 'Watching'], ['plan', 'Plan'], ['watched', 'Watched'], ['notforme', 'Not for me']];
   const fmts = ['All', 'TV', 'Movie', 'OVA / ONA / Special'];
@@ -662,9 +782,9 @@ function pageLibrary() {
     ensureMedia(list.map(e => e.malId).filter(Boolean));
   }
   const q = S.q.toLowerCase();
-  list = list.filter(e => fmtOk(e.fmt) && (!q || (e.title || '').toLowerCase().includes(q) || (e.alt || '').toLowerCase().includes(q)));
-  list = sortList(list, S.by, S.asc, { Popularity: e => e.pop || 0, Name: e => (e.title || '').toLowerCase(), Year: e => e.year || 0, 'Date added': e => e.at || 0 });
-  let h = libHead(fs, fmts) + `<div class="sub" style="padding:0 14px">${list.length} shows${S.f === 'all' ? ' with an English dub' : ''} · <a href="#/search">search all anime</a></div>`;
+  list = list.filter(e => fmtOk(e.fmt) && genreOk(S, e.malId) && (!q || (e.title || '').toLowerCase().includes(q) || (e.alt || '').toLowerCase().includes(q)));
+  list = sortList(list, S.by, S.asc, { Popularity: e => e.pop || 0, Name: e => (e.title || '').toLowerCase(), Year: e => e.year || 0, 'Date added': e => e.at || 0, Genre: e => genreKey(e.malId) + '|' + (e.title || '').toLowerCase() });
+  let h = libHead(fs, fmts) + (S.q.trim() ? `<div class="row" data-vasearch style="color:var(--accent)"><span style="font-size:20px;width:52px;text-align:center">🎙️</span><div class="grow"><div class="t">Search voice actors &amp; characters for “${esc(S.q.trim())}”</div><div class="sub">Who voiced a character in English, or an actor's roles</div></div></div>` : '') + `<div class="sub" style="padding:0 14px">${list.length} shows${S.f === 'all' ? ' with an English dub' : ''} · <a href="#/search">search all anime</a></div>`;
   h += list.slice(0, S.limit).map(e => { const li = e.li;
     return `<div class="row" data-go="${showLink(e.key, e.malId)}">${img(e.cover)}<div class="grow"><div class="t ell">${li && li.fav ? '<span style="color:var(--fav)">★</span> ' : ''}${esc(e.title)}</div><div class="sub">${[fmtLabel(e.fmt), e.year].filter(Boolean).join(' · ')}${li ? ' · ' + (ST_LABEL[li.status] || 'Favorite') + ' · ' + watchedCount(e.key) + ' watched' : ''}</div></div></div>`; }).join('');
   if (list.length > S.limit) h += `<div style="padding:10px 14px"><button id="more">Show more (${list.length - S.limit} left)</button></div>`;
@@ -675,13 +795,14 @@ function libHead(fs, fmts) {
   const S = libState;
   return `<div style="padding:6px 12px"><input type="search" id="lq" placeholder="Search dubbed anime" value="${esc(S.q)}"></div>
     <div class="chips">${fs.map(([k, l]) => `<button class="chip ${S.f === k ? 'on' : ''}" data-f="${k}">${l}</button>`).join('')}</div>
-    <div class="chips">${fmts.map(f => `<button class="chip ${S.fmt === f ? 'on' : ''}" data-fmt="${f}">${f}</button>`).join('')}</div>${sortChips(['Popularity', 'Name', 'Year', 'Date added'], S, 'data-by')}`;
+    <div class="chips">${fmts.map(f => `<button class="chip ${S.fmt === f ? 'on' : ''}" data-fmt="${f}">${f}</button>`).join('')}</div>${sortChips(['Popularity', 'Name', 'Year', 'Date added', 'Genre'], S, 'data-by').replace('</div>', genreSelect(S) + '</div>')}`;
 }
 function bindLib() {
-  const S = libState; bindClicks(view); bindSearch('lq', S);
+  const S = libState; bindClicks(view); bindSearch('lq', S); bindGenre(S);
+  const vs = view.querySelector('[data-vasearch]'); if (vs) vs.onclick = () => { vaState.seg = vaState.seg || 0; location.hash = '#/va'; setTimeout(() => { const i = $('#vaq'); if (i) i.value = S.q.trim(); vaSearch(S.q.trim()); }, 0); };
   view.querySelectorAll('[data-f]').forEach(b => b.onclick = () => { S.f = b.dataset.f; S.limit = 120; if (S.f !== 'all' && S.by === 'Popularity') { S.by = 'Name'; S.asc = true; } render(); });
   view.querySelectorAll('[data-fmt]').forEach(b => b.onclick = () => { S.fmt = b.dataset.fmt; render(); });
-  bindSortChips(S, 'data-by', v => v === 'Name');
+  bindSortChips(S, 'data-by', v => v === 'Name' || v === 'Genre');
   const m = $('#more'); if (m) m.onclick = () => { S.limit += 200; render(); };
 }
 
@@ -692,12 +813,21 @@ async function loadFull(malId) {
   cacheMedia(d.Media); persistMedia(); return (fullCache[malId] = d.Media);
 }
 const ONE_PIECE = [['East Blue', 61], ['Entering into the Grand Line', 16], ['Introducing Chopper at Drum Kingdom', 15], ['Alabasta', 38], ['TV Original', 13], ['Skypiea', 52], ['Escape! The Naval Fortress & The Foxy Pirate Crew', 33], ['Water Seven', 35], ['Enies Lobby', 73], ['Thriller Bark', 45], ['Sabaody Archipelago', 26], ['Amazon Lily', 14], ['Impel Down', 35], ['Marineford', 60], ['Fish-Man Island', 62], ['Punk Hazard', 50], ['Dressrosa', 118], ['Zou', 36], ['Whole Cake Island', 109], ['Wano Country', 197], ['Egghead', 67], ['Elbaph', -1]];
-/** Arcs for long shows: built-in One Piece arcs, otherwise blocks of 50 episodes. */
-function arcsFor(title, count) {
+// v7.2: story arcs for big shows ship with the site (data/arcs.json: curated sagas + Wikipedia series overviews), loaded on first show page.
+let arcTable = null, arcLoading = null;
+function loadArcs() { if (arcTable || arcLoading) return; arcLoading = fetch('data/arcs.json').then(r => r.json()).catch(() => ({})).then(j => { arcTable = j; arcLoading = null; if (location.hash.startsWith('#/show/')) render(); }); }
+/** Arcs for a show: the bundled table first; otherwise (long shows) blocks of 50 episodes. `named` = real arcs. */
+function arcsFor(title, count, malId) {
+  const t = arcTable && malId && arcTable[malId];
+  if (!t && /^one piece$/i.test((title || '').trim()) && arcTable) return arcsFor(title, count, 21);
+  if (t) {
+    const total = t.arcs.reduce((n, [, l]) => n + Math.max(l, 0), 0), n = count || total, out = []; let s = 1;
+    for (const [name, len] of t.arcs) { if (s > n) break; const e = len < 0 ? n : Math.min(n, s + len - 1); out.push({ name, from: s, to: e }); s = e + 1; }
+    if (s <= n) out.push({ name: 'Latest', from: s, to: n });
+    out.named = true; out.src = t.src === 'Wikipedia' ? 'Wikipedia series overview (bundled)' : 'Built-in arc list'; return out;
+  }
   if (count <= 60) return null;
-  const out = []; let s = 1;
-  if (/^one piece$/i.test((title || '').trim())) { for (const [n, len] of ONE_PIECE) { if (s > count) break; const e = len < 0 ? count : Math.min(count, s + len - 1); out.push({ name: n, from: s, to: e }); s = e + 1; } if (s <= count) out.push({ name: 'Latest', from: s, to: count }); return out; }
-  for (; s <= count; s += 50) out.push({ name: `Episodes ${s}–${Math.min(count, s + 49)}`, from: s, to: Math.min(count, s + 49) });
+  const out = []; for (let s = 1; s <= count; s += 50) out.push({ name: `Episodes ${s}–${Math.min(count, s + 49)}`, from: s, to: Math.min(count, s + 49) });
   return out;
 }
 const fetchT = (u, ms = 9000) => { const c = new AbortController(); const t = setTimeout(() => c.abort(), ms); return fetch(u, { signal: c.signal }).finally(() => clearTimeout(t)); };
@@ -737,6 +867,35 @@ async function tmdbProviders(malId, title, isMovie) {
   if (hit) { const w = await (await fetch(`https://api.themoviedb.org/3/${kind}/${hit.id}/watch/providers?api_key=${encodeURIComponent(key)}`)).json(); const us = (w.results || {}).US || {}; p = [...new Set([...(us.flatrate || []), ...(us.free || []), ...(us.ads || [])].map(x => x.provider_name))]; }
   tmdbCache[malId] = { at: Date.now(), p }; ls.set('dt.tmdb', tmdbCache); return p;
 }
+/** AniList streamingEpisodes keyed by episode number. Crunchyroll often numbers later seasons absolutely
+ *  (Solo Leveling S2 = "Episode 13…25"), so a run that starts above 1 and overshoots the count is shifted back to 1. */
+function streamThumbs(m, count) {
+  const list = []; ((m && m.streamingEpisodes) || []).forEach(s => { const x = /(?:Episode|Ep\.?|E)\s*(\d{1,4})/i.exec(s.title || ''); if (x) list.push([+x[1], s]); });
+  if (!list.length) return {};
+  const nums = list.map(x => x[0]), mn = Math.min(...nums), mx = Math.max(...nums);
+  const shift = count && mn > 1 && mx > count && mx - (mn - 1) <= count + 1 ? mn - 1 : 0;
+  const out = {}; for (const [n, s] of list) out[n - shift] = s; return out;
+}
+const cleanEpTitle = t => (t || '').replace(/^(Episode|Ep\.?|E)\s*\d+\s*[-:–]\s*/i, '').trim();
+// Kitsu (CORS-friendly, keyed by MAL id) fills titles that AniList and Jikan don't have.
+const kitsuT = ls.get('dt.kitsu', {});   // malId -> { at, id, t: { n: title } }
+let kitsuBusy = {};
+async function loadKitsu(malId, from, to) {
+  const c = kitsuT[malId] = kitsuT[malId] || { at: Date.now(), t: {} };
+  const k = malId + ':' + Math.floor(from / 20); if (kitsuBusy[k] || c.none) return; kitsuBusy[k] = true;
+  try {
+    if (!c.id) { const j = await (await fetchT(`https://kitsu.io/api/edge/mappings?filter[externalSite]=myanimelist/anime&filter[externalId]=${malId}&include=item`)).json();
+      const it = (j.included || []).find(x => x.type === 'anime'); if (!it) { c.none = true; return; } c.id = it.id; }
+    for (let off = Math.floor((from - 1) / 20) * 20; off < to && off < 600; off += 20) {
+      if (Array.from({ length: 20 }, (_, i) => off + i + 1).every(n => n > to || c.t[n])) continue;
+      const j = await (await fetchT(`https://kitsu.io/api/edge/anime/${c.id}/episodes?page[limit]=20&page[offset]=${off}&sort=number`)).json();
+      for (const e of j.data || []) { const a = e.attributes || {}, ti = a.titles || {}; const t = ti.en_us || ti.en || a.canonicalTitle; if (a.number && t) c.t[a.number] = t; }
+      if (!(j.data || []).length) break;
+    }
+    c.at = Date.now(); const ids = Object.keys(kitsuT); if (ids.length > 60) delete kitsuT[ids[0]];
+    ls.set('dt.kitsu', kitsuT); if (location.hash.startsWith('#/show/' + malId)) render();
+  } catch { } finally { setTimeout(() => delete kitsuBusy[k], 60000); }
+}
 const epTitle = {};
 let showUi = { malId: 0, arc: -1, select: false, sel: new Set(), trailer: false };
 function pageShow(parts, q) {
@@ -749,13 +908,14 @@ function pageShow(parts, q) {
   if (!fullCache[malId]) loadFull(malId).then(render, e => toast(e.message));
   const li = data.library[key] || {}; const title = li.title || titleOf(m) || (cat && cat.t) || '';
   const count = Math.max((m && (m.episodes || (m.nextAiringEpisode && m.nextAiringEpisode.episode - 1))) || 0, epCount({ key, media: m }));
-  const thumbs = {}; ((m && m.streamingEpisodes) || []).forEach(s => { const x = /(?:Episode|Ep\.?|E)\s*(\d{1,4})/i.exec(s.title || ''); if (x) thumbs[+x[1]] = s; });
+  const thumbs = streamThumbs(m, count);
   const sched = allSched().filter(s => s.malId === malId || s.showKey === key);
   const nextDub = sched.find(s => s.air > Date.now()), lastDub = [...sched].reverse().find(s => s.air <= Date.now());
   const w = watchedCount(key);
   const desc = m && m.description ? m.description.replace(/<br\s*\/?>/g, '\n').replace(/<[^>]+>/g, '') : '';
   const streams = ((m && m.externalLinks) || []).filter(l => l.type === 'STREAMING' && regionOk(l.site));
-  const arcs = arcsFor(title, count);
+  loadArcs();
+  const arcs = arcsFor(title, count, malId);
   if (arcs && U.arc < 0) { const firstUn = Array.from({ length: count }, (_, i) => i + 1).find(n => !watchedSet.has(key + '#' + n)) || count; U.arc = Math.max(0, arcs.findIndex(a => firstUn >= a.from && firstUn <= a.to)); }
   const range = arcs ? arcs[Math.min(U.arc, arcs.length - 1)] : { from: 1, to: count };
   for (let p = Math.ceil(range.from / 100); p <= Math.ceil(Math.max(range.to, 1) / 100); p++) if (count) loadJikanPage(malId, p);
@@ -764,30 +924,34 @@ function pageShow(parts, q) {
   const ytSearch = 'https://www.youtube.com/results?search_query=' + encodeURIComponent(title + ' English dub trailer');
   const rw = range.to >= range.from ? Array.from({ length: range.to - range.from + 1 }, (_, i) => range.from + i) : [];
   const wInRange = rw.filter(n => watchedSet.has(key + '#' + n)).length;
+  if (fullCache[malId] && rw.some(n => !(thumbs[n] || jEp(malId, n) || (kitsuT[malId] && kitsuT[malId].t[n])))) loadKitsu(malId, range.from, range.to);
   view.innerHTML = `<div style="display:flex;gap:14px;padding:12px">${img((m && m.coverImage && m.coverImage.large) || (cat && cat.c), 'poster big')}<div style="flex:1;min-width:0">
       <h2 style="margin:0 0 4px;font-size:19px">${esc(title)}</h2><div class="sub">${m ? [fmtLabel(m.format), m.seasonYear, m.episodes ? m.episodes + ' episodes' : null, m.averageScore ? '★ ' + m.averageScore / 10 : null].filter(Boolean).join(' · ') : 'Loading…'}</div>
       ${nextDub ? `<div class="pink" style="margin-top:4px">Next dub: Ep ${nextDub.ep || '?'} · ${fmtWhen(nextDub.air)}${nextDub.service ? ' · ' + esc(nextDub.service) : ''}</div>` : lastDub ? `<div class="sub" style="margin-top:4px">Latest dub: Ep ${lastDub.ep || '?'} · ${fmtDate(lastDub.air)}</div>` : ''}
       <div class="status-btns">${Object.entries(ST_LABEL).map(([s, l]) => `<button data-st="${s}" class="${li.status === s ? 'on' : ''}">${l}</button>`).join('')}
       <button data-fav class="${li.fav ? 'on' : ''}" style="${li.fav ? 'background:var(--fav);color:#000' : ''}">${li.fav ? '★ Favorite' : '☆ Favorite'}</button></div></div></div>
     ${desc ? `<div style="padding:0 14px" class="sub" id="desc">${esc(desc.length > 420 ? desc.slice(0, 420) + '…' : desc)}</div>` : ''}
-    ${streams.length ? `<div class="chips">${streams.map(l => `<a class="chip" target="_blank" rel="noopener" href="${esc(l.url)}">▶ ${esc(l.site)}</a>`).join('')}</div>` : ''}
+    ${streams.length ? `<div class="section-h" style="cursor:default"><h2 style="font-size:17px">Watch</h2></div><div class="svcrow" style="padding:0 12px 4px;gap:8px">${streams.map(l => svcBadge(l.site, { url: l.url, large: true })).join('')}</div>` : ''}
     <div class="sub" id="tmdb" style="padding:0 14px"></div>
+    ${arcs && arcs.named ? `<div class="section-h" style="cursor:default"><h2 style="font-size:17px">Story arcs</h2><span class="sub">${arcs.length} arcs</span></div><div class="arcs">${arcs.map((a, i) => { const len = a.to - a.from + 1, ww = Array.from({ length: len }, (_, j) => a.from + j).filter(n => watchedSet.has(key + '#' + n)).length;
+      return `<div class="arc ${/filler/i.test(a.name) ? 'filler' : ''} ${i === U.arc ? 'on' : ''}" data-arcgo="${i}"><span class="n">${i + 1}</span><span class="nm">${esc(a.name)}</span><span class="r ${ww === len ? 'done' : ''}">Ep ${a.from}–${a.to}${ww ? ' · ' + ww + '✓' : ''}</span></div>`; }).join('')}<div class="sub" style="padding:4px 10px 2px">Source: ${esc(arcs.src)}</div></div>` : ''}
     <div class="section-h" style="cursor:default"><h2 style="font-size:17px">Trailer</h2><span class="sp"></span><a class="chip" target="_blank" rel="noopener" href="${esc(ytSearch)}">Find English dub trailer ↗</a></div>
     ${tr ? (U.trailer ? `<div class="yt"><iframe src="https://www.youtube-nocookie.com/embed/${esc(tr)}?autoplay=1&rel=0&playsinline=1" title="Trailer" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe></div>`
       : `<div class="yt" id="ytgo" role="button" aria-label="Play trailer"><img loading="lazy" src="https://i.ytimg.com/vi/${esc(tr)}/hqdefault.jpg" alt=""><span class="play">▶</span></div>`) : '<div class="sub" style="padding:0 14px">No trailer on AniList — use “Find English dub trailer”.</div>'}
     ${tr ? '<div class="sub" style="padding:2px 14px">Trailer from AniList (may be Japanese); the button above searches YouTube for the English dub trailer.</div>' : ''}
     ${seasons.length ? `<div class="section-h" style="cursor:default"><h2 style="font-size:17px">Seasons & related</h2></div><div class="hscroll">${seasons.map(e => `<div class="cast" data-go="#/show/${e.node.idMal}?k=${encodeURIComponent(keyForMal(e.node.idMal))}">${img(e.node.coverImage.medium, 'poster')}<div class="ell"><b>${esc(titleOf(e.node))}</b></div><div class="sub ell">${esc(e.relationType === 'PREQUEL' ? 'Before' : e.relationType === 'SEQUEL' ? 'Next' : e.relationType === 'PARENT' ? 'Main story' : 'Related')} · ${esc([fmtLabel(e.node.format), e.node.seasonYear].filter(Boolean).join(' '))}</div></div>`).join('')}</div>` : ''}
     <div class="section-h" style="cursor:default"><h2 style="font-size:17px">English dub cast</h2></div><div class="hscroll" id="cast"><span class="sub">Loading cast…</span></div>
-    <div class="section-h" style="cursor:default"><h2 style="font-size:17px">Episodes</h2><span class="sub">${w}/${count || '?'} watched</span><span class="sp"></span>${count ? `<button class="ghost" id="selm">${U.select ? 'Done' : 'Select…'}</button><button class="ghost" id="allw">${wInRange >= rw.length ? 'Clear' : 'Mark'} ${arcs ? 'arc' : 'all'}</button>` : ''}</div>
+    <div class="section-h" style="cursor:default" id="epsh"><h2 style="font-size:17px">Episodes</h2><span class="sub">${w}/${count || '?'} watched</span><span class="sp"></span>${count ? `<button class="ghost" id="selm">${U.select ? 'Done' : 'Select…'}</button><button class="ghost" id="allw">${wInRange >= rw.length ? 'Clear' : 'Mark'} ${arcs ? 'arc' : 'all'}</button>` : ''}</div>
     ${arcs ? `<div class="chips">${arcs.map((a, i) => { const ww = Array.from({ length: a.to - a.from + 1 }, (_, j) => a.from + j).filter(n => watchedSet.has(key + '#' + n)).length; return `<button class="chip ${i === U.arc ? 'on' : ''}" data-arc="${i}">${esc(a.name)} <span class="sub">${ww}/${a.to - a.from + 1}</span></button>`; }).join('')}</div>` : ''}
     ${U.select ? `<div class="selbar"><span>${U.sel.size} selected</span><span class="sp"></span><button id="sall">All</button><button class="primary" id="smw">Watched</button><button id="smu">Unwatched</button></div>` : ''}
     <div class="sub" style="padding:0 14px">${U.select ? 'Tap episodes to select them.' : 'Tap an episode to mark it watched · ⓘ for details.'}</div>
-    <div class="eps">${rw.map(n => { const t = thumbs[n], j = jEp(malId, n); epTitle[n] = (j && j.t) || (t && t.title.replace(/^(Episode|Ep\.?)\s*\d+\s*[-:–]\s*/i, '')); const d = sched.find(s => s.ep === n);
-      return `<div class="ep ${watchedSet.has(key + '#' + n) ? 'w' : ''} ${U.sel.has(n) ? 'sel' : ''}" data-ep="${n}"><span class="c">${U.select ? (U.sel.has(n) ? '☑' : '☐') : ''}</span>${t && t.thumbnail ? `<img loading="lazy" src="${esc(t.thumbnail)}" alt="">` : ''}<div style="min-width:0;flex:1"><div class="ell">${n}. ${esc((j && j.t) || (t ? t.title.replace(/^(Episode|Ep\.?)\s*\d+\s*[-:–]\s*/i, '') : 'Episode ' + n))}</div><div class="sub">${[d ? (d.air <= Date.now() ? 'Dub out' : 'Dub ' + fmtWhen(d.air)) : '', j && j.f ? 'Filler' : '', j && j.r ? 'Recap' : ''].filter(Boolean).join(' · ')}</div></div><span class="info" data-act data-info="${n}" title="Episode info">ⓘ</span></div>`; }).join('') || '<div class="hint">Episode count not known yet.</div>'}</div>`;
+    <div class="eps">${rw.map(n => { const t = thumbs[n], j = jEp(malId, n), kt = kitsuT[malId] && kitsuT[malId].t[n]; epTitle[n] = (j && j.t) || (t && cleanEpTitle(t.title)) || kt; const d = sched.find(s => s.ep === n);
+      return `<div class="ep ${watchedSet.has(key + '#' + n) ? 'w' : ''} ${U.sel.has(n) ? 'sel' : ''}" data-ep="${n}"><span class="c">${U.select ? (U.sel.has(n) ? '☑' : '☐') : ''}</span>${t && t.thumbnail ? `<img loading="lazy" src="${esc(t.thumbnail)}" alt="">` : ''}<div style="min-width:0;flex:1"><div class="ell">${n}. ${esc(epTitle[n] || 'Episode ' + n)}</div><div class="sub">${[d ? (d.air <= Date.now() ? 'Dub out' : 'Dub ' + fmtWhen(d.air)) : '', j && j.f ? 'Filler' : '', j && j.r ? 'Recap' : ''].filter(Boolean).join(' · ')}</div></div><span class="info" data-act data-info="${n}" title="Episode info">ⓘ</span></div>`; }).join('') || '<div class="hint">Episode count not known yet.</div>'}</div>`;
   bindClicks(view);
   view.querySelectorAll('[data-st]').forEach(b => b.onclick = () => setStatus(key, title, malId, b.dataset.st));
   view.querySelector('[data-fav]').onclick = () => toggleFav(key, title, malId);
   view.querySelectorAll('[data-arc]').forEach(b => b.onclick = () => { U.arc = +b.dataset.arc; U.sel.clear(); render(); });
+  view.querySelectorAll('[data-arcgo]').forEach(b => b.onclick = () => { U.arc = +b.dataset.arcgo; U.sel.clear(); renderNow(); const e = $('#epsh'); if (e) e.scrollIntoView({ behavior: 'smooth' }); });
   let lp = null;
   view.querySelectorAll('[data-ep]').forEach(b => {
     const n = +b.dataset.ep;
@@ -805,12 +969,13 @@ function pageShow(parts, q) {
   const dEl = $('#desc'); if (dEl) dEl.onclick = () => { dEl.textContent = desc; };
   if (ls.get('dt.tmdbKey', '')) tmdbProviders(malId, (m && m.title && (m.title.english || m.title.romaji)) || title, m && m.format === 'MOVIE').then(p => { const el = $('#tmdb'); if (el && p) el.textContent = p.length ? 'Streaming in the US (TMDB): ' + p.join(', ') : 'TMDB: no US streaming listed.'; }, () => {});
   fetchCast(malId).then(ms => { const c = $('#cast'); if (!c) return;
-    c.innerHTML = ms.length ? ms.map(x => `<div class="cast" data-go="#/actor/${x.vaId}"><img loading="lazy" src="${esc(x.vaImg || '')}" alt=""><div class="ell"><b>${esc(x.va)}</b></div><div class="sub ell">${esc(x.char)}</div></div>`).join('') : '<span class="sub">No English dub cast on AniList yet.</span>';
+    const prim = ms.filter(x => x.main !== false), also = {}; ms.filter(x => x.main === false).forEach(x => (also[x.charId] = also[x.charId] || []).push(x.va));
+    c.innerHTML = prim.length ? prim.slice(0, 40).map(x => `<div class="cast" data-go="#/actor/${x.vaId}" title="${esc(x.char + ': ' + [x.va].concat(also[x.charId] || []).join(', '))}"><img loading="lazy" src="${esc(x.vaImg || '')}" alt=""><div class="ell"><b>${esc(x.va)}</b></div><div class="sub ell">${esc(x.char)}</div>${also[x.charId] ? `<div class="sub ell" style="font-size:10px">+${also[x.charId].length} other</div>` : ''}</div>`).join('') : '<span class="sub">No English dub cast on AniList yet.</span>';
     bindClicks(c); }, () => { const c = $('#cast'); if (c) c.innerHTML = '<span class="sub">Cast unavailable right now.</span>'; });
 }
 
 // ---------------- backup (download / import / Dropbox), help, alerts ----------------
-const HELP = [["Add a show", "Open Library (every anime with an English dub) or Shows (dubs airing now), search by name, and tap a show. On its page pick a status. You can also tap a show anywhere in Schedule or Calendar."], ["Statuses and the ★ favorite", "Each show has one status: Currently watching, Plan to watch, Watched, or Not for me (hides it from Home). The ★ Favorite is separate: star the shows you love on top of any status. Favorites get alerts for new episodes and seasons."], ["Track episodes", "On a show page, tap an episode to mark it watched. “Mark all watched” does the whole season. To mark several at once, tap Select… (or long-press / right-click an episode), tap the episodes you want, then mark them watched. Tap ⓘ next to an episode for its details."], ["Home", "Home shows today's dub episodes, Currently watching, Favorites, Plan to watch, Previously aired, Watched and Not for me. Tap a section title to fold it, use its sort menu and ↑↓ to sort or show only shows on your services, and tap Arrange to reorder sections."], ["Schedule and Calendar", "Schedule lists every English dub episode and announcement; Calendar shows the same by week or month. Use the filter and sort buttons to narrow by service or type."], ["Voice actors and Discover", "Search any English voice actor at the top of Voice actors. Discover suggests new and upcoming roles for your favorite actors, who voices your shows most, co-stars of actors you starred, and actors in dubs airing now. Star an actor (☆ on their page) to make them a favorite. Correlations shows actors and pairs of actors who keep turning up in your favorite shows; tap a pair to see the shows they share."], ["Connect Dropbox", "Backup & sync → Link Dropbox, sign in to your own Dropbox and tap Allow. Dub Tracker only sees its own folder (Apps/Dub Tracker). Your lists then sync between the app, the website and your other devices. If it ever says Reconnect, tap Reconnect Dropbox and sign in again; nothing is lost."], ["Back up and restore", "Backup & sync → Export saves a file you can keep anywhere; Import brings it back (it merges, and the newest change to each show wins). Turn on automatic backups or Dropbox so you never lose your lists. Each person backs up their own data."], ["Use it on iPhone or a computer", "Open animaine.github.io/dub-tracker-web in Safari (iPhone) or any browser. On iPhone tap Share (□↑) → Add to Home Screen to get an app icon. Link the same Dropbox to see the same lists everywhere."], ["Add a TMDB key (optional)", "For exact US streaming availability: make a free account at themoviedb.org → Settings → API → request a key, then paste it in Settings → Region (TMDB key). Without a key the app uses its built-in US filter."], ["Alerts", "Android app: Settings → Notifications chooses alerts for episodes of shows you watch, favorites, new seasons, availability and dub news. Website: Settings → Alerts shows a browser notification for new dub episodes of your shows while the site (or Home Screen app) is open."]];
+const HELP = [["Getting around", "The menu (☰) has five places. Home: your shows and what's next. Schedule: every English dub episode, as a List or a Calendar. Discover: find any dubbed show (All shows), dubs airing now (Airing now), and voice actors and characters (Voice actors). Settings: your services, alerts, region and Backup & sync. Help: this page. The back arrow (the ‹ Back button at the top, or your browser's back button) returns you to the exact spot in the list you came from."], ["Add a show", "Go to Discover → All shows, type the name and tap the show. On its page pick a status. You can also tap a show anywhere in Home or Schedule. Typing a name also offers “Search voice actors & characters” if you meant a person or character."], ["Statuses and the ★ favorite", "Each show has one status: Currently watching, Plan to watch, Watched, or Not for me (hides it from Home). The ★ Favorite is separate: star the shows you love on top of any status. Favorites get alerts for new episodes and seasons."], ["Story arcs, seasons and episodes", "A show page lists its Story arcs (for example Dragon Ball Z's sagas or One Piece's arcs) near the top, so you can size up a show before you start it. Seasons & related shows the previous and next seasons. Tap an episode to mark it watched; “Mark all watched” does a season; tap Select… (or long-press) to mark several. Tap ⓘ for an episode's details."], ["Sort and filter by genre", "Every list with a sort menu (Home sections, Schedule, Discover, a voice actor's roles) can sort by Genre, and the genre pills (“Any genre”, Action, Comedy…) narrow the list to one genre."], ["Home", "Home shows today's dub episodes, Currently watching, Favorites, Plan to watch, Previously aired, Watched and Not for me. Tap a section title to fold it, use its menu to sort, filter by genre or show only shows on your services, and tap Arrange to reorder sections."], ["Voice actors and characters", "Discover → Voice actors. Type an actor's name, or a character's name (for example “Goku”) to see who voiced that character in English and in which show. Discover suggests roles for your favorite actors. Star an actor (☆) to make them a favorite. Correlations shows actors and pairs who keep turning up in your shows; tap a pair to see the shows they share and, underneath, the shows they did together that you haven't watched yet. Together: pick two or more actors (⊕ in search results, or tap your favorites) to see every show they're all in, split into Watched and Not watched yet."], ["Connect Dropbox", "Settings → Backup & sync → Link Dropbox, sign in to your own Dropbox and tap Allow. Dub Tracker only sees its own folder (Apps/Dub Tracker). Your lists then sync between the app, the website and your other devices. If it ever says Reconnect, tap Reconnect Dropbox and sign in again; nothing is lost."], ["Back up and restore", "Settings → Backup & sync → Export saves a file you can keep anywhere; Import brings it back (it merges, and the newest change to each show wins). Turn on automatic backups or Dropbox so you never lose your lists. Each person backs up their own data."], ["Use it on iPhone or a computer", "Open animaine.github.io/dub-tracker-web in Safari (iPhone) or any browser. On iPhone tap Share (□↑) → Add to Home Screen to get an app icon. Link the same Dropbox to see the same lists everywhere."], ["Add a TMDB key (optional)", "For exact US streaming availability: make a free account at themoviedb.org → Settings → API → request a key, then paste it in Settings → Region. Without a key the app uses its built-in US filter."], ["Alerts", "Android app: Settings → Notifications chooses alerts for episodes of shows you watch, favorites, new seasons, availability and dub news. Website: Settings → Alerts shows a browser notification for new dub episodes of your shows while the site (or Home Screen app) is open."]];
 let bk = ls.get('dt.backup', { last: 0, every: 7, prompt: 0 });
 const saveBk = () => ls.set('dt.backup', bk);
 function downloadBackup() {
@@ -857,7 +1022,7 @@ function pageHelp() {
 }
 function firstRunHtml() {
   let h = '';
-  if (!ls.get('dt.tipsDone', false)) h += `<div class="panel tip"><h3>New to Dub Tracker?</h3><div class="sub">• <b>Library</b> lists every anime with an English dub — tap one and pick a status (Watching, Plan to watch…) or ★ it.<br>• <b>Schedule</b> and <b>Calendar</b> show when new dub episodes come out.<br>• On a show page, tap episodes to mark them watched.<br>• Your lists stay in this browser — set up <b>Backup & sync</b> so you never lose them.<br>• iPhone: Share (□↑) → <b>Add to Home Screen</b>.</div>
+  if (!ls.get('dt.tipsDone', false)) h += `<div class="panel tip"><h3>New to Dub Tracker?</h3><div class="sub">• <b>Discover</b> finds any anime with an English dub, what's airing now, and voice actors & characters — tap a show and pick a status (Watching, Plan to watch…) or ★ it.<br>• <b>Schedule</b> shows when new dub episodes come out, as a list or a calendar.<br>• <b>‹ Back</b> (or your browser's back) returns you to the same spot in a list.<br>• On a show page, tap episodes to mark them watched.<br>• Your lists stay in this browser — set up <b>Backup & sync</b> so you never lose them.<br>• iPhone: Share (□↑) → <b>Add to Home Screen</b>.</div>
     <div style="display:flex;gap:8px;margin-top:10px"><button class="primary" id="tipok">Got it</button><a class="chip" href="#/help">Full help</a></div></div>`;
   const n = Object.keys(data.library).length;
   if (!dbx && n && !bk.last && bk.prompt !== -1 && Date.now() > (bk.prompt || 0)) h += `<div class="panel tip"><h3>Back up your lists</h3><div class="sub">Your ${n} show${n > 1 ? 's are' : ' is'} saved only in this browser. Link Dropbox for automatic backups, or download a backup file.</div>
@@ -897,7 +1062,7 @@ function pageSettings() {
       <label class="row" style="cursor:pointer;padding:6px 0"><input type="checkbox" id="alerts" ${alertCfg.on && notif === 'granted' ? 'checked' : ''} ${notif === 'unsupported' ? 'disabled' : ''}><span class="grow">New dub episode alerts${notif === 'denied' ? ' (blocked in browser settings)' : notif === 'unsupported' ? ' (not supported here)' : ''}</span></label></div>
     <div class="panel"><h3>Help</h3><div class="sub">How to add shows, track episodes, use voice actors, back up, and more.</div><div style="margin-top:8px"><a class="chip" href="#/help">Open Help</a></div></div>
     ${ios ? `<div class="panel"><h3>Add to Home Screen</h3><div class="sub">In Safari, tap Share (□↑) → Add to Home Screen to use Dub Tracker like an app.</div></div>` : ''}
-    <div class="panel"><h3>About</h3><div class="sub">Dub Tracker web 7.1. Show data, covers, casts and voice actors from AniList; dub schedule from english-dubbed.com and the dub catalog from MyDubList (refreshed every 6 hours); episode details from Jikan. No server: everything runs in your browser and your own Dropbox.</div></div>`;
+    <div class="panel"><h3>About</h3><div class="sub">Dub Tracker web 7.2. Show data, covers, casts and voice actors from AniList; dub schedule from english-dubbed.com and the dub catalog from MyDubList (refreshed every 6 hours); episode details from Jikan. No server: everything runs in your browser and your own Dropbox.</div></div>`;
   view.querySelectorAll('[data-p]').forEach(x => x.onclick = () => toggleProvider(x.dataset.p));
   $('#us').onchange = e => { ls.set('dt.usOnly', e.target.checked); schedMemoKey = ''; toast('Saved'); };
   $('#tmdbs').onclick = () => { ls.set('dt.tmdbKey', $('#tmdbk').value.trim()); for (const k in tmdbCache) delete tmdbCache[k]; ls.set('dt.tmdb', {}); toast($('#tmdbk').value.trim() ? 'TMDB key saved' : 'TMDB key removed'); };
