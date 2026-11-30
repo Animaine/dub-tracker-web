@@ -2,7 +2,7 @@
 // Dub Tracker web app (PWA). Same data as the Android app, synced through the user's own Dropbox (App folder).
 const DBX_KEY = '34hw1f6q26z1xcj';
 const SYNC_PATH = '/dubtracker-sync.json';
-const REDIRECT = location.origin + location.pathname;   // must be listed as a Redirect URI in the Dropbox app console
+const REDIRECT = location.origin + location.pathname.replace(/index\.html$/, '');   // must be listed as a Redirect URI in the Dropbox app console
 const ST = { WATCHING: 'watching', PLAN: 'plan', WATCHED: 'watched', NOT_FOR_ME: 'notforme' };
 const ST_LABEL = { watching: 'Currently watching', plan: 'Plan to watch', watched: 'Watched', notforme: 'Not for me' };
 const SECTION_NAMES = { today: "Today's episodes", watching: 'Currently watching', favorites: 'Favorites', plan: 'Plan to watch', previous: 'Previously aired', watched: 'Watched', notforme: 'Not for me' };
@@ -55,42 +55,73 @@ function toggleProvider(p) { const s = new Set(data.myProviders || []); s.has(p)
 // ---------------- Dropbox (PKCE, no secret; each person links their own Dropbox) ----------------
 const b64u = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 let dbx = ls.get('dt.dbx', null);   // { refresh, access, exp, account }
+const DBX_SCOPES = 'files.content.read files.content.write';
+// Dropbox error text: error_summary (API), "error: error_description" (OAuth), or the plain-text body (400 bad input).
+function dbxSummary(text) {
+  try { const j = JSON.parse(text); if (j.error_summary) return j.error_summary; const e = typeof j.error === 'string' ? j.error : null; const s = [e, j.error_description].filter(Boolean).join(': '); if (s) return s; if (j.error) return JSON.stringify(j.error); } catch { }
+  return (text || '').trim().slice(0, 240) || 'no details';
+}
+class DropboxError extends Error {
+  constructor(status, summary, reconnect) { super(reconnect ? `Dropbox needs reconnecting (${summary})` : `Dropbox error ${status}: ${summary}${status >= 500 ? ' (Dropbox server problem, try later)' : ''}`); this.status = status; this.summary = summary; this.reconnect = reconnect; }
+}
+const needsReconnect = (st, s) => st === 401 || /^(missing_scope|invalid_grant|invalid_access_token|user_suspended)/.test(s);
 async function dropboxLink() {
   const v = b64u(crypto.getRandomValues(new Uint8Array(48)));
   const ch = b64u(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(v)));
   const state = b64u(crypto.getRandomValues(new Uint8Array(12)));
-  sessionStorage.setItem('dt.pkce', JSON.stringify({ v, state }));
-  location.href = 'https://www.dropbox.com/oauth2/authorize?' + new URLSearchParams({ client_id: DBX_KEY, response_type: 'code', code_challenge: ch, code_challenge_method: 'S256', token_access_type: 'offline', redirect_uri: REDIRECT, state });
+  // localStorage, not sessionStorage: an iPhone Home Screen app can come back from Dropbox in a different browsing context
+  ls.set('dt.pkce', { v, state, at: Date.now() });
+  location.href = 'https://www.dropbox.com/oauth2/authorize?' + new URLSearchParams({ client_id: DBX_KEY, response_type: 'code', code_challenge: ch, code_challenge_method: 'S256', token_access_type: 'offline', scope: DBX_SCOPES, redirect_uri: REDIRECT, state });
 }
 async function handleRedirect() {
   const p = new URLSearchParams(location.search);
   if (!p.has('code') && !p.has('error')) return;
-  const saved = JSON.parse(sessionStorage.getItem('dt.pkce') || 'null');
+  const saved = ls.get('dt.pkce', null);
   history.replaceState(null, '', REDIRECT + (location.hash || '#/settings'));
   if (p.has('error')) { toast('Dropbox: ' + (p.get('error_description') || p.get('error'))); return; }
   if (!saved || saved.state !== p.get('state')) { toast('Dropbox sign-in expired; try Link Dropbox again'); return; }
   const r = await fetch('https://api.dropboxapi.com/oauth2/token', { method: 'POST', body: new URLSearchParams({ code: p.get('code'), grant_type: 'authorization_code', client_id: DBX_KEY, code_verifier: saved.v, redirect_uri: REDIRECT }) });
-  const j = await r.json();
-  if (!r.ok) { toast('Dropbox: ' + (j.error_description || r.status)); return; }
-  dbx = { refresh: j.refresh_token, access: j.access_token, exp: Date.now() + (j.expires_in - 60) * 1000, account: j.account_id };
-  ls.set('dt.dbx', dbx); sessionStorage.removeItem('dt.pkce');
-  toast('Dropbox linked'); await syncNow();
+  const text = await r.text();
+  if (!r.ok) { toast('Dropbox sign-in failed: ' + dbxSummary(text)); return; }
+  const j = JSON.parse(text);
+  dbx = { refresh: j.refresh_token, access: j.access_token, exp: Date.now() + ((j.expires_in || 14400) - 60) * 1000, account: j.account_id };
+  ls.set('dt.dbx', dbx); ls.set('dt.pkce', null);
+  toast('Dropbox linked'); render(); await syncNow(); return true;
 }
-async function token() {
-  if (dbx.access && Date.now() < dbx.exp) return dbx.access;
-  const r = await fetch('https://api.dropboxapi.com/oauth2/token', { method: 'POST', body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: dbx.refresh, client_id: DBX_KEY }) });
-  if (!r.ok) { if (r.status === 400 || r.status === 401) { dbx = null; ls.set('dt.dbx', null); throw new Error('Dropbox access was revoked; link again'); } throw new Error('token ' + r.status); }
-  const j = await r.json(); dbx.access = j.access_token; dbx.exp = Date.now() + (j.expires_in - 60) * 1000; ls.set('dt.dbx', dbx); return dbx.access;
+let tokenPromise = null;
+async function token(force) {
+  if (!force && dbx.access && Date.now() < dbx.exp) return dbx.access;
+  if (!tokenPromise) tokenPromise = (async () => {
+    try {
+      const r = await fetch('https://api.dropboxapi.com/oauth2/token', { method: 'POST', body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: dbx.refresh, client_id: DBX_KEY }) });
+      const text = await r.text();
+      if (!r.ok) { const s = dbxSummary(text); throw new DropboxError(r.status, s, /^invalid_grant/.test(s) || r.status === 401); }
+      const j = JSON.parse(text); dbx.access = j.access_token; dbx.exp = Date.now() + ((j.expires_in || 14400) - 60) * 1000; ls.set('dt.dbx', dbx); return dbx.access;
+    } finally { tokenPromise = null; }
+  })();
+  return tokenPromise;
 }
+// POST to Dropbox; on an expired/invalid access token, refresh once and retry.
+async function dbxCall(url, headers, body) {
+  let r = await fetch(url, { method: 'POST', headers: Object.assign({ Authorization: 'Bearer ' + await token() }, headers), body });
+  if (r.status === 401) {
+    const s = dbxSummary(await r.clone().text());
+    if (/^(expired_access_token|invalid_access_token)/.test(s)) r = await fetch(url, { method: 'POST', headers: Object.assign({ Authorization: 'Bearer ' + await token(true) }, headers), body });
+  }
+  return r;
+}
+async function dbxFail(what, r) { const s = dbxSummary(await r.text()); throw new DropboxError(r.status, what + ': ' + s, needsReconnect(r.status, s)); }
 async function dbxDownload() {
-  const r = await fetch('https://content.dropboxapi.com/2/files/download', { method: 'POST', headers: { Authorization: 'Bearer ' + await token(), 'Dropbox-API-Arg': JSON.stringify({ path: SYNC_PATH }) } });
-  if (r.status === 409) return null;
-  if (!r.ok) throw new Error('download ' + r.status);
-  return JSON.parse(await r.text());
+  const r = await dbxCall('https://content.dropboxapi.com/2/files/download', { 'Dropbox-API-Arg': JSON.stringify({ path: SYNC_PATH }) });
+  if (r.status === 409) { const t = await r.clone().text(); if (/^path\/not_found/.test(dbxSummary(t))) return null; }
+  if (!r.ok) await dbxFail('download', r);
+  const t = await r.text();
+  if (!t.trim()) return null;
+  try { return JSON.parse(t); } catch (e) { throw new Error("the sync file in Dropbox isn't valid JSON"); }
 }
 async function dbxUpload(obj) {
-  const r = await fetch('https://content.dropboxapi.com/2/files/upload', { method: 'POST', headers: { Authorization: 'Bearer ' + await token(), 'Content-Type': 'application/octet-stream', 'Dropbox-API-Arg': JSON.stringify({ path: SYNC_PATH, mode: 'overwrite', mute: true }) }, body: JSON.stringify(obj) });
-  if (!r.ok) throw new Error('upload ' + r.status);
+  const r = await dbxCall('https://content.dropboxapi.com/2/files/upload', { 'Content-Type': 'application/octet-stream', 'Dropbox-API-Arg': JSON.stringify({ path: SYNC_PATH, mode: 'overwrite', mute: true }) }, JSON.stringify(obj));
+  if (!r.ok) await dbxFail('upload', r);
 }
 let syncing = false, syncTimer = null, lastSync = ls.get('dt.lastSync', null);
 function scheduleSync() { if (!dbx) return; clearTimeout(syncTimer); syncTimer = setTimeout(() => syncNow(true), 2500); }
@@ -106,7 +137,12 @@ async function syncNow(quiet) {
     await dbxUpload(data);
     lastSync = { at: Date.now(), msg: `${Object.keys(data.library).length} shows, ${watchedSet.size} watched episodes` }; ls.set('dt.lastSync', lastSync);
     dot('ok'); if (!quiet) toast('Synced: ' + lastSync.msg); render();
-  } catch (e) { dot('err'); lastSync = { at: Date.now(), msg: 'failed: ' + e.message }; ls.set('dt.lastSync', lastSync); if (!quiet) toast('Sync failed: ' + e.message); }
+    if (dbx.reconnect) { delete dbx.reconnect; ls.set('dt.dbx', dbx); }
+  } catch (e) {
+    if (e.reconnect && dbx) { dbx.reconnect = true; ls.set('dt.dbx', dbx); }
+    dot('err'); lastSync = { at: Date.now(), msg: 'failed: ' + e.message }; ls.set('dt.lastSync', lastSync); if (!quiet) toast('Sync failed: ' + e.message);
+    if (location.hash.startsWith('#/settings')) render();
+  }
   syncing = false;
 }
 async function dropboxUnlink() {
@@ -423,8 +459,9 @@ function pageSettings() {
   const ios = /iphone|ipad|ipod/i.test(navigator.userAgent) && !navigator.standalone;
   view.innerHTML = `<div class="panel"><h3>Sync with Dropbox</h3>
       <div class="sub">${dbx ? 'Linked. Your lists, watched episodes, favorite voice actors and Home layout sync with your Dropbox (Apps/Dub Tracker) and the Android app. The newest change to each show wins.' : 'Link your own Dropbox (the same one you linked in the Android app). Dub Tracker only sees its own folder, Apps/Dub Tracker.'}</div>
-      ${lastSync ? `<div class="sub ${lastSync.msg.startsWith('failed') ? '' : 'green'}" style="margin-top:6px">Last sync ${fmtWhen(lastSync.at)}: ${esc(lastSync.msg)}</div>` : ''}
-      <div style="display:flex;gap:8px;margin-top:10px">${dbx ? `<button class="primary" id="sync">Sync now</button><button id="unlink">Unlink</button>` : `<button class="primary" id="link">Link Dropbox</button>`}</div></div>
+      ${lastSync ? `<div class="sub ${lastSync.msg.startsWith('failed') ? 'err' : 'green'}" style="margin-top:6px">Last sync ${fmtWhen(lastSync.at)}: ${esc(lastSync.msg)}</div>` : ''}
+      ${dbx && dbx.reconnect ? `<div class="sub" style="margin-top:6px">Dropbox needs you to sign in again (access expired, was revoked, or is missing a permission). Reconnect keeps your data.</div>` : ''}
+      <div style="display:flex;gap:8px;margin-top:10px">${dbx ? (dbx.reconnect ? `<button class="primary" id="link">Reconnect Dropbox</button>` : `<button class="primary" id="sync">Sync now</button>`) + `<button id="unlink">Unlink</button>` : `<button class="primary" id="link">Link Dropbox</button>`}</div></div>
     <div class="panel"><h3>My streaming services</h3><div class="chips" style="padding:4px 0">${[...new Set([...SERVICES, ...mine])].map(p => `<button class="chip ${mine.has(p) ? 'on' : ''}" data-p="${esc(p)}">${esc(p)}</button>`).join('')}</div></div>
     <div class="panel"><h3>Backup</h3><div class="sub">Download your data as a JSON file (the same format as the Android app's export), or import one.</div>
       <div style="display:flex;gap:8px;margin-top:10px"><button id="exp">Download backup</button><label class="chip" style="padding:8px 13px">Import file<input type="file" id="imp" accept=".json,application/json" hidden></label></div></div>
@@ -443,5 +480,5 @@ function pageSettings() {
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => { });
 dot(dbx ? (lastSync && lastSync.msg.startsWith('failed') ? 'err' : 'ok') : '');
 render();
-handleRedirect().catch(e => toast('Dropbox: ' + e.message)).then(() => { if (dbx) syncNow(true); });
+handleRedirect().catch(e => toast('Dropbox: ' + e.message)).then(synced => { if (dbx && !synced) syncNow(true); });
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && dbx) syncNow(true); });
