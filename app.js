@@ -426,7 +426,7 @@ function vaSearch(q) {
     try {
       const d = await anilist(`query($q:String){Page(perPage:15){staff(search:$q,sort:[SEARCH_MATCH]){id name{full} image{medium} languageV2 ${ROLE_PAGES}}}}`, { q: q.trim() });
       if (seq !== vaSearchSeq) return;
-      vaState.results = d.Page.staff.filter(x => x.languageV2 === 'English').map(x => ({ id: x.id, name: x.name.full, img: x.image && x.image.medium, roles: [1, 2, 3, 4, 5, 6, 7, 8].reduce((n, p) => n + ((x['c' + p] && x['c' + p].edges.length) || 0), 0) }));
+      vaState.results = d.Page.staff.filter(x => x.languageV2 === 'English').map(x => ({ id: x.id, name: x.name.full, img: x.image && x.image.medium, roles: [1, 2, 3, 4, 5, 6, 7, 8].reduce((n, p) => n + ((x['c' + p] && x['c' + p].edges.length) || 0), 0) })).filter(x => x.roles > 0);
     } catch (e) { if (seq !== vaSearchSeq) return; vaState.results = []; vaState.searchErr = true; }
     if (location.hash.startsWith('#/va')) vaBody();
   }, 450);
@@ -482,7 +482,7 @@ function discoverHtml() {
   h += common.length ? lane(common) : `<div class="hint">${!mine.length ? 'Star or start watching a few shows to see who voices them most.' : loading ? 'Loading casts…' : 'No English casts listed yet.'}</div>`;
   for (const f of favs.slice(0, 3)) {
     const d = favDisc[f.id]; if (!d) continue;
-    const list = rankVAs(d.top.slice(0, 5), new Set([f.id]), e => e.ms.length === 1 ? '1 show together' : e.ms.length + ' shows together').slice(0, 12);
+    const list = rankVAs(d.top.slice(0, 5), new Set([f.id]), e => e.ms.length === 1 ? '1 show' : e.ms.length + ' shows').slice(0, 12);
     if (list.length) h += dHead('Because you favorited ' + f.name, 'Co-stars in their most popular shows') + lane(list);
   }
   if (!favs.length) h += `<div class="hint">Star voice actors (☆ on their page or in search) to get “Because you favorited…” picks and their new and upcoming roles here.</div>`;
