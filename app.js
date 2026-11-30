@@ -77,7 +77,7 @@ async function handleRedirect() {
   const p = new URLSearchParams(location.search);
   if (!p.has('code') && !p.has('error')) return;
   const saved = ls.get('dt.pkce', null);
-  history.replaceState(null, '', REDIRECT + (location.hash || '#/settings'));
+  history.replaceState(null, '', REDIRECT + (location.hash || '#/backup'));
   if (p.has('error')) { toast('Dropbox: ' + (p.get('error_description') || p.get('error'))); return; }
   if (!saved || saved.state !== p.get('state')) { toast('Dropbox sign-in expired; try Link Dropbox again'); return; }
   const r = await fetch('https://api.dropboxapi.com/oauth2/token', { method: 'POST', body: new URLSearchParams({ code: p.get('code'), grant_type: 'authorization_code', client_id: DBX_KEY, code_verifier: saved.v, redirect_uri: REDIRECT }) });
@@ -141,7 +141,7 @@ async function syncNow(quiet) {
   } catch (e) {
     if (e.reconnect && dbx) { dbx.reconnect = true; ls.set('dt.dbx', dbx); }
     dot('err'); lastSync = { at: Date.now(), msg: 'failed: ' + e.message }; ls.set('dt.lastSync', lastSync); if (!quiet) toast('Sync failed: ' + e.message);
-    if (location.hash.startsWith('#/settings')) render();
+    if (/^#\/(settings|backup)/.test(location.hash)) render();
   }
   syncing = false;
 }
@@ -628,7 +628,7 @@ function pageShows() {
   let list = Object.values(g).map(x => Object.assign(x, { next: x.eps.find(e => e.air > now), last: [...x.eps].reverse().find(e => e.air <= now), svcs: [...x.services.values()].sort((a, b) => SVC_RANK(a.name) - SVC_RANK(b.name)) }));
   const svcs = [...new Set(list.flatMap(x => x.svcs.map(s => s.name)))].sort((a, b) => SVC_RANK(a) - SVC_RANK(b));
   list = list.filter(x => (S.kind === 'all' || (S.kind === 'mine' ? isMine(x.key) : x.status === S.kind)) && (!S.svc || x.services.has(S.svc)) && (!S.q || x.title.toLowerCase().includes(S.q.toLowerCase())));
-  list = sortList(list, S.by, S.asc, { 'Latest dub': x => x.last ? x.last.air : x.next ? x.next.air : x.date || 0, Name: x => x.title.toLowerCase(), 'Next dub': x => -(x.next ? x.next.air : 9e15) });
+  list = sortList(list, S.by, S.asc, { 'Latest dub': x => x.last ? x.last.air : x.next ? 1 - x.next.air / 1e13 : x.date && x.date <= now ? x.date : 0, Name: x => x.title.toLowerCase(), 'Next dub': x => -(x.next ? x.next.air : 9e15) });
   let h = `<div style="padding:6px 12px"><input type="search" id="shq" placeholder="Search shows" value="${esc(S.q)}"></div>
     <div class="chips">${[['all', 'All'], ['airing', 'Airing'], ['upcoming', 'Upcoming & announced'], ['mine', 'My shows']].map(([k, l]) => `<button class="chip ${S.kind === k ? 'on' : ''}" data-sk="${k}">${l}</button>`).join('')}</div>
     ${svcFilterChips(svcs, S.svc, 'data-shsvc')}${sortChips(['Latest dub', 'Next dub', 'Name'], S, 'data-shby')}<div class="sub" style="padding:0 14px">${list.length} shows</div>`;
@@ -700,13 +700,14 @@ function arcsFor(title, count) {
   for (; s <= count; s += 50) out.push({ name: `Episodes ${s}–${Math.min(count, s + 49)}`, from: s, to: Math.min(count, s + 49) });
   return out;
 }
+const fetchT = (u, ms = 9000) => { const c = new AbortController(); const t = setTimeout(() => c.abort(), ms); return fetch(u, { signal: c.signal }).finally(() => clearTimeout(t)); };
 const jikanEps = ls.get('dt.jeps', {});   // malId -> { page -> [{n,t,a,f,r}] , at }
 let jikanBusy = {};
 function loadJikanPage(malId, page) {
   const k = malId + ':' + page; const c = jikanEps[malId] && jikanEps[malId][page];
   if ((c && Date.now() - (jikanEps[malId].at || 0) < 3 * 86400000) || jikanBusy[k]) return;
   jikanBusy[k] = true;
-  fetch(`https://api.jikan.moe/v4/anime/${malId}/episodes?page=${page}`).then(r => r.ok ? r.json() : null).then(j => {
+  fetchT(`https://api.jikan.moe/v4/anime/${malId}/episodes?page=${page}`).then(r => r.ok ? r.json() : null).then(j => {
     if (!j) return; const x = jikanEps[malId] = jikanEps[malId] || {}; x.at = Date.now();
     x[page] = j.data.map(e => ({ n: e.mal_id, t: e.title, a: e.aired ? Date.parse(e.aired) : 0, f: e.filler, r: e.recap }));
     const ids = Object.keys(jikanEps); if (ids.length > 40) delete jikanEps[ids[0]];
@@ -715,12 +716,12 @@ function loadJikanPage(malId, page) {
 }
 const jEp = (malId, n) => { const p = jikanEps[malId] && jikanEps[malId][Math.ceil(n / 100)]; return p && p.find(e => e.n === n); };
 async function episodeInfo(malId, key, n, title) {
-  const d = $('#dlg'); const e = jEp(malId, n) || {}; const dub = allSched().find(s => s.malId === malId && s.ep === n);
+  const d = $('#dlg'); const e = Object.assign({ t: epTitle[n] }, jEp(malId, n) || {}); const dub = allSched().find(s => s.malId === malId && s.ep === n);
   const show = body => { d.innerHTML = `<div class="dlg-in"><h3>Episode ${n}${e.t ? ': ' + esc(e.t) : ''}</h3>${body}<div style="display:flex;gap:8px;margin-top:12px"><button class="primary" id="dw">${watchedSet.has(key + '#' + n) ? 'Mark unwatched' : 'Mark watched'}</button><button id="dc">Close</button></div></div>`; d.hidden = false;
     $('#dc').onclick = () => d.hidden = true; $('#dw').onclick = () => { d.hidden = true; toggleEp(key, n); }; };
   const meta = `<div class="sub">${[e.a ? 'Aired in Japan ' + fmtDate(e.a) : '', dub ? (dub.air <= Date.now() ? 'English dub out ' : 'English dub ') + fmtWhen(dub.air) + (dub.service ? ' · ' + esc(dub.service) : '') : '', e.f ? '<span class="tag pink">Filler</span>' : '', e.r ? '<span class="tag">Recap</span>' : ''].filter(Boolean).join(' · ')}</div>`;
   show(meta + '<div class="sub" style="margin-top:8px">Loading summary…</div>');
-  try { const j = await (await fetch(`https://api.jikan.moe/v4/anime/${malId}/episodes/${n}`)).json(); const x = j.data || {};
+  try { const j = await (await fetchT(`https://api.jikan.moe/v4/anime/${malId}/episodes/${n}`)).json(); const x = j.data || {};
     if (d.hidden) return; Object.assign(e, { t: e.t || x.title }); show(meta + `<p style="white-space:pre-line">${esc(x.synopsis || 'No summary available.')}</p>${x.duration ? `<div class="sub">${Math.round(x.duration / 60)} min</div>` : ''}`); }
   catch { if (!d.hidden) show(meta + '<div class="sub">Summary unavailable right now.</div>'); }
 }
@@ -736,6 +737,7 @@ async function tmdbProviders(malId, title, isMovie) {
   if (hit) { const w = await (await fetch(`https://api.themoviedb.org/3/${kind}/${hit.id}/watch/providers?api_key=${encodeURIComponent(key)}`)).json(); const us = (w.results || {}).US || {}; p = [...new Set([...(us.flatrate || []), ...(us.free || []), ...(us.ads || [])].map(x => x.provider_name))]; }
   tmdbCache[malId] = { at: Date.now(), p }; ls.set('dt.tmdb', tmdbCache); return p;
 }
+const epTitle = {};
 let showUi = { malId: 0, arc: -1, select: false, sel: new Set(), trailer: false };
 function pageShow(parts, q) {
   const malId = +parts[1]; const key = q.get('k') || keyForMal(malId);
@@ -780,7 +782,7 @@ function pageShow(parts, q) {
     ${arcs ? `<div class="chips">${arcs.map((a, i) => { const ww = Array.from({ length: a.to - a.from + 1 }, (_, j) => a.from + j).filter(n => watchedSet.has(key + '#' + n)).length; return `<button class="chip ${i === U.arc ? 'on' : ''}" data-arc="${i}">${esc(a.name)} <span class="sub">${ww}/${a.to - a.from + 1}</span></button>`; }).join('')}</div>` : ''}
     ${U.select ? `<div class="selbar"><span>${U.sel.size} selected</span><span class="sp"></span><button id="sall">All</button><button class="primary" id="smw">Watched</button><button id="smu">Unwatched</button></div>` : ''}
     <div class="sub" style="padding:0 14px">${U.select ? 'Tap episodes to select them.' : 'Tap an episode to mark it watched · ⓘ for details.'}</div>
-    <div class="eps">${rw.map(n => { const t = thumbs[n], j = jEp(malId, n); const d = sched.find(s => s.ep === n);
+    <div class="eps">${rw.map(n => { const t = thumbs[n], j = jEp(malId, n); epTitle[n] = (j && j.t) || (t && t.title.replace(/^(Episode|Ep\.?)\s*\d+\s*[-:–]\s*/i, '')); const d = sched.find(s => s.ep === n);
       return `<div class="ep ${watchedSet.has(key + '#' + n) ? 'w' : ''} ${U.sel.has(n) ? 'sel' : ''}" data-ep="${n}"><span class="c">${U.select ? (U.sel.has(n) ? '☑' : '☐') : ''}</span>${t && t.thumbnail ? `<img loading="lazy" src="${esc(t.thumbnail)}" alt="">` : ''}<div style="min-width:0;flex:1"><div class="ell">${n}. ${esc((j && j.t) || (t ? t.title.replace(/^(Episode|Ep\.?)\s*\d+\s*[-:–]\s*/i, '') : 'Episode ' + n))}</div><div class="sub">${[d ? (d.air <= Date.now() ? 'Dub out' : 'Dub ' + fmtWhen(d.air)) : '', j && j.f ? 'Filler' : '', j && j.r ? 'Recap' : ''].filter(Boolean).join(' · ')}</div></div><span class="info" data-act data-info="${n}" title="Episode info">ⓘ</span></div>`; }).join('') || '<div class="hint">Episode count not known yet.</div>'}</div>`;
   bindClicks(view);
   view.querySelectorAll('[data-st]').forEach(b => b.onclick = () => setStatus(key, title, malId, b.dataset.st));
