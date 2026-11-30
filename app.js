@@ -320,7 +320,8 @@ function pageShow(parts, q) {
   const nextDub = sched.find(s => s.air > Date.now());
   const w = watchedCount(key);
   const desc = m && m.description ? m.description.replace(/<br\s*\/?>/g, '\n').replace(/<[^>]+>/g, '') : '';
-  const streams = ((m && m.externalLinks) || []).filter(l => l.type === 'STREAMING');
+  const NON_US = /^(bilibili tv|iq|iqiyi|wetv|viu|laftel|abema|u-next|d anime store|animelab|wakanim|adn|anime onegai|muse asia|ani-one|catchplay\+|trueid|aniplus tv|netflix japan)$/i;
+  const streams = ((m && m.externalLinks) || []).filter(l => l.type === 'STREAMING' && !NON_US.test(l.site.trim()));
   view.innerHTML = `<div style="display:flex;gap:14px;padding:12px">${img(m && m.coverImage && m.coverImage.large, 'poster big')}<div style="flex:1;min-width:0">
       <h2 style="margin:0 0 4px;font-size:19px">${esc(title)}</h2><div class="sub">${m ? [m.format, m.seasonYear, m.episodes ? m.episodes + ' episodes' : null, m.averageScore ? '★ ' + m.averageScore / 10 : null].filter(Boolean).join(' · ') : 'Loading…'}</div>
       ${nextDub ? `<div class="pink" style="margin-top:4px">Next dub: Ep ${nextDub.ep || '?'} · ${fmtWhen(nextDub.air)}</div>` : ''}
