@@ -146,3 +146,22 @@ img.lg { width: 16px; height: 16px; border-radius: 5px; object-fit: cover; flex:
 .menu button:hover { background: rgba(255,255,255,.06); } .menu svg.mi { color: var(--dim); } .menu svg.mi.acc { color: var(--accent); }
 .menu .sep { height: 1px; background: #3a3b42; margin: 8px 0; }
 .section-h .smenu { color: var(--dim); }
+/* v7.5 */
+#offPill { font-size: 11px; font-weight: 700; color: #000; background: var(--fav); border-radius: 10px; padding: 2px 8px; margin-right: 4px; }
+.visit, .wnext, .editbar { display: flex; align-items: center; gap: 10px; margin: 6px 12px; padding: 10px 12px; border-radius: 14px; background: var(--card); }
+.visit { border: 1px solid rgba(244,117,33,.45); } .visit > .mi, .editbar > .mi { color: var(--accent); flex: none; }
+.visit .grow, .wnext .grow, .editbar .grow { flex: 1; min-width: 0; }
+.wnext { cursor: pointer; background: linear-gradient(90deg, rgba(244,117,33,.16), var(--card) 60%); }
+.wnext img { width: 44px; height: 62px; border-radius: 8px; object-fit: cover; flex: none; }
+.wnext button.primary { flex: none; display: inline-flex; align-items: center; gap: 4px; }
+.section-h.edit { cursor: default; background: var(--card); border-radius: 12px; margin: 6px 12px; padding: 8px 6px; transition: transform .15s; }
+.section-h.edit.dragging { transition: none; z-index: 5; position: relative; box-shadow: 0 6px 18px rgba(0,0,0,.6); background: #2a2b31; }
+.section-h.edit h2 { font-size: 16px; } .section-h.edit h2.dim { color: var(--dim); }
+.section-h .drag { color: var(--dim); cursor: grab; touch-action: none; display: inline-flex; padding: 4px; }
+.fl { color: var(--mid); } .fl-f { color: var(--pink); font-weight: 600; } .fl-m { color: var(--fav); } .fl-c, .fl-a { color: var(--green); }
+.stgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; padding: 8px 12px; }
+.stat { background: var(--card); border-radius: 14px; padding: 12px; } .stat b { display: block; font-size: 24px; color: var(--accent); } .stat span { color: var(--dim); font-size: 12px; }
+.strow { display: flex; align-items: center; gap: 10px; padding: 4px 14px; } .strow .nm { width: 110px; flex: none; font-size: 14px; }
+.bar { flex: 1; height: 10px; background: var(--s1); border-radius: 5px; overflow: hidden; } .bar i { display: block; height: 100%; background: var(--accent); border-radius: 5px; }
+.months { display: flex; align-items: flex-end; gap: 6px; padding: 8px 14px; height: 84px; } .months div { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; }
+.months i { display: block; width: 100%; min-height: 2px; background: var(--accent); border-radius: 4px 4px 0 0; } .months span { font-size: 10px; color: var(--dim); margin-top: 2px; }

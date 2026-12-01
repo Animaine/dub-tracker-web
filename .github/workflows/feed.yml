@@ -19,6 +19,7 @@ jobs:
           python-version: '3.12'
       - run: pip install beautifulsoup4
       - run: python tools/build_feed.py
+      - run: python tools/build_newdubs.py || echo 'newdubs step failed'
       - name: Episode titles (data/ept, read first by the site and the app)
         run: python tools/build_titles.py || echo 'episode titles step failed; keeping the previous files'
         env:

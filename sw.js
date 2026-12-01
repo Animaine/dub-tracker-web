@@ -1,6 +1,6 @@
 // App shell cache (network-first for the shell so updates arrive; API calls are never cached here).
-const CACHE = 'dubtracker-v74-1';
-const SHELL = ['./', './index.html', './style.css', './app.js', './icons.js', './merge.js', './data/arcs.js', './data/ept-ids.js', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-180.png'].concat(["adultswim", "amazonvideo", "appletv", "bilibili", "crunchyroll", "disneyplus", "funimation", "hidive", "hoopla", "hulu", "max", "netflix", "paramountplus", "peacock", "plex", "plutotv", "primevideo", "retrocrush", "roku", "tubi", "youtube"].map(s => './icons/svc/' + s + '.webp'));
+const CACHE = 'dubtracker-v75-1';
+const SHELL = ['./', './index.html', './style.css', './app.js', './icons.js', './extra.js', './merge.js', './data/arcs.js', './data/ept-ids.js', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-180.png'].concat(["adultswim", "amazonvideo", "appletv", "bilibili", "crunchyroll", "disneyplus", "funimation", "hidive", "hoopla", "hulu", "max", "netflix", "paramountplus", "peacock", "plex", "plutotv", "primevideo", "retrocrush", "roku", "tubi", "youtube"].map(s => './icons/svc/' + s + '.webp'));
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL))); self.skipWaiting(); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k))))); self.clients.claim(); });
 self.addEventListener('fetch', e => {

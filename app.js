@@ -40,11 +40,13 @@ function update(key, title, malId, f) {
 }
 const setStatus = (k, t, m, s) => update(k, t, m, n => n.status = (n.status === s ? '' : s));
 const toggleFav = (k, t, m) => update(k, t, m, n => n.fav = !n.fav);
+/** v7.5: when each episode was marked watched (this device only; feeds Stats → year in review). */
+function logWatch(eps, on) { const L = ls.get('dt.wlog', {}), t = Date.now(); for (const e of eps) on ? (L[e] = L[e] || t) : delete L[e]; ls.set('dt.wlog', L); }
 function toggleEp(key, n) {
-  const e = key + '#' + n; watchedSet.has(e) ? watchedSet.delete(e) : watchedSet.add(e);
+  const e = key + '#' + n; watchedSet.has(e) ? watchedSet.delete(e) : watchedSet.add(e); logWatch([e], watchedSet.has(e));
   data.watchedAt[key] = Date.now(); save(); render();
 }
-function markUpTo(key, n, on) { for (let i = 1; i <= n; i++) on ? watchedSet.add(key + '#' + i) : watchedSet.delete(key + '#' + i); data.watchedAt[key] = Date.now(); save(); render(); }
+function markUpTo(key, n, on) { logWatch(Array.from({ length: n }, (_, i) => key + '#' + (i + 1)).filter(e => on !== watchedSet.has(e)), on); for (let i = 1; i <= n; i++) on ? watchedSet.add(key + '#' + i) : watchedSet.delete(key + '#' + i); data.watchedAt[key] = Date.now(); save(); render(); }
 function toggleActor(id, name, image) {
   const k = String(id), now = Date.now();
   if (data.favActors[k]) { delete data.favActors[k]; data.actorTomb[k] = now; } else { data.favActors[k] = { id, name, image, at: now }; delete data.actorTomb[k]; }
@@ -124,7 +126,7 @@ async function dbxUpload(obj) {
   if (!r.ok) await dbxFail('upload', r);
 }
 let syncing = false, syncTimer = null, lastSync = ls.get('dt.lastSync', null);
-function scheduleSync() { if (!dbx) return; clearTimeout(syncTimer); syncTimer = setTimeout(() => syncNow(true), 2500); }
+function scheduleSync() { if (!dbx) return; clearTimeout(syncTimer); syncTimer = setTimeout(() => { syncNow(true); if (ls.get('dt.famOn', false)) needExtra().then(() => X.publishFamily()).catch(() => { }); }, 2500); }
 function dot(c) { const d = $('#syncDot'); d.className = c; d.title = lastSync ? 'Last sync ' + fmtWhen(lastSync.at) + ': ' + lastSync.msg : 'Not synced'; }
 async function syncNow(quiet) {
   if (!dbx || syncing) return; syncing = true; dot('busy');
@@ -238,9 +240,9 @@ $('#menuBtn').onclick = () => openDrawer(true); $('#scrim').onclick = () => open
 $('#drawer').addEventListener('click', e => { if (e.target.closest('a')) openDrawer(false); });
 // v7.2 navigation: 5 places (Home, Schedule, Discover, Settings, Help); Schedule and Discover have view switchers.
 // Back (header ‹ or the browser's back) returns to the exact list, filters and scroll position you left.
-const GROUP = { home: 'home', schedule: 'schedule', calendar: 'schedule', library: 'discover', shows: 'discover', va: 'discover', search: 'discover', settings: 'settings', backup: 'settings', help: 'help' };
+const GROUP = { foryou: 'foryou', stats: 'stats', family: 'family', home: 'home', schedule: 'schedule', calendar: 'schedule', library: 'discover', shows: 'discover', va: 'discover', search: 'discover', settings: 'settings', backup: 'settings', help: 'help' };
 const SEGS = { schedule: [['schedule', 'view_list', 'List'], ['calendar', 'calendar_month', 'Calendar']], discover: [['library', 'video_library', 'All shows'], ['shows', 'tv', 'Airing now'], ['va', 'record_voice_over', 'Voice actors']] };
-const ROOTS = new Set(['home', 'schedule', 'calendar', 'library', 'shows', 'va', 'settings', 'help']);
+const ROOTS = new Set(['foryou', 'stats', 'family', 'home', 'schedule', 'calendar', 'library', 'shows', 'va', 'settings', 'help']);
 const curHash = () => location.hash || '#/home';
 let navStack = (() => { try { return JSON.parse(sessionStorage.getItem('dt.nav') || '[]'); } catch { return []; } })();
 const scrollPos = (() => { try { return JSON.parse(sessionStorage.getItem('dt.scroll') || '{}'); } catch { return {}; } })();
@@ -280,10 +282,40 @@ function renderNow() {
   const segs = SEGS[grp], cur = parts[0] === 'search' ? 'library' : parts[0];
   const seg = $('#seg'); const sh = segs ? `<div class="segbar">${segs.map(([r, ic, l]) => `<button data-segr="${r}" class="${cur === r ? 'on' : ''}">${mi(ic, 16)}${l}</button>`).join('')}</div>` : '';
   if (seg.dataset.h !== sh) { seg.innerHTML = sh; seg.dataset.h = sh; seg.querySelectorAll('[data-segr]').forEach(b => b.onclick = () => { if (b.dataset.segr === cur) return; segReplace = true; location.replace('#/' + b.dataset.segr); }); }
-  const pages = { home: pageHome, schedule: pageSchedule, calendar: pageCalendar, shows: pageShows, library: pageLibrary, search: pageSearch, show: pageShow, actor: pageActor, va: pageVA, backup: pageBackup, help: pageHelp, settings: pageSettings };
+  const pages = { together: pageTogether, foryou: lazyPage('forYou'), stats: lazyPage('stats'), family: lazyPage('family'), home: pageHome, schedule: pageSchedule, calendar: pageCalendar, shows: pageShows, library: pageLibrary, search: pageSearch, show: pageShow, actor: pageActor, va: pageVA, backup: pageBackup, help: pageHelp, settings: pageSettings };
+  shareCur = null;
   (pages[parts[0]] || pageHome)(parts, q);
+  $('#shareBtn').hidden = !shareCur;
   if (restore) applyRestore();
 }
+// ---------------- v7.5: share links, lazily loaded extras, offline indicator ----------------
+const SITE = 'https://animaine.github.io/dub-tracker-web/';
+let shareCur = null;   // { path, title } for the page on screen; the header share button shares it
+/** Share a link to this page on the website (opens for anyone, no app or account needed): share sheet, else copy. */
+async function shareLink(path, title) {
+  const url = SITE + path;
+  if (navigator.share) { try { await navigator.share({ title: title + ' · Dub Tracker', text: title, url }); return; } catch (e) { if (e && e.name === 'AbortError') return; } }
+  try { await navigator.clipboard.writeText(url); toast('Link copied: ' + url); } catch { window.prompt('Copy this link', url); }
+}
+/** Stats, For you, Family, Quick add, voice lookup and offline download live in extra.js, fetched the first time one is opened. */
+function needExtra() { return window.X ? Promise.resolve(window.X) : (needExtra.p = needExtra.p || new Promise((res, rej) => { const s = document.createElement('script'); s.src = 'extra.js?v=75'; s.onload = () => res(window.X); s.onerror = () => { needExtra.p = null; rej(new Error("Couldn't load that page (offline?)")); }; document.head.append(s); })); }
+const lazyPage = name => (parts, q) => { if (window.X) return X[name](parts, q); setView('<div class="hint">Loading…</div>'); needExtra().then(() => render(), e => setView(`<div class="hint">${esc(e.message)}</div>`)); };
+const quickAdd = text => needExtra().then(x => x.quickAdd(text), e => toast(e.message));
+/** v7.5: #/together/<id,id,...> (shared from Discover → Voice actors → Together) opens that comparison. */
+function pageTogether(parts) {
+  const ids = (parts[1] || '').split(',').map(Number).filter(Boolean).slice(0, 6);
+  setTitle('Together'); setView('<div class="hint">Loading voice actors…</div>');
+  if (ids.length < 2) { location.replace('#/va'); return; }
+  if (pageTogether.busy === parts[1]) return; pageTogether.busy = parts[1];
+  anilist(`query{${ids.map((id, i) => `a${i}:Staff(id:${id}){id name{full} image{medium}}`).join(' ')}}`, {}, true).then(d => {
+    vaState.pick = []; ids.forEach((id, i) => { const a = d['a' + i]; if (a) togglePick(a.id, a.name.full, a.image.medium); });
+    vaState.seg = 3; vaState.q = ''; pageTogether.busy = null; const qi = $('#vaq'); if (qi) qi.value = '';
+    location.replace('#/va');
+  }, e => { pageTogether.busy = null; setView(`<div class="hint">Couldn't load those voice actors: ${esc(e.message)}</div>`); });
+}
+const isVisitor = () => !dbx && !Object.keys(data.library).length;
+function setOffline() { const off = !navigator.onLine; document.body.classList.toggle('offline', off); const p = $('#offPill'); if (p) p.hidden = !off; }
+addEventListener('online', () => { setOffline(); render(); }); addEventListener('offline', setOffline);
 function setTitle(t) { $('#title').textContent = t; document.title = t === 'Dub Tracker' ? t : t + ' · Dub Tracker'; }
 /** v7.4: Material icons, the same glyphs the Android app uses (icons.js ships the SVG paths with the site). */
 const mi = (name, size = 24, cls = '') => `<svg class="mi${cls ? ' ' + cls : ''}" width="${size}" height="${size}" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">${(window.MI || {})[name] || ''}</svg>`;
@@ -299,11 +331,13 @@ function popMenu(btn, items) {
 function closeMenu() { const m = $('#popmenu'); if (m) m.remove(); }
 window.addEventListener('hashchange', closeMenu); window.addEventListener('scroll', closeMenu, { passive: true });
 // Page info (ⓘ in the top bar), same text as the app.
-const PAGE_INFO = {"home": "Your daily dub dashboard, top to bottom: English dub episodes out today, your Currently watching shows with the next episode and your progress, your starred Favorites with where you can watch them, and the latest episode that aired for your shows. \"Not for me\" shows never appear here.", "schedule": "Schedule → List: every English dub listing in one list: dated episodes, simulcasts and announcements. Search, or open the filter panel to sort (date, title, service, genre) and narrow by type, service or genre. Pull down to refresh. Switch to Calendar at the top.", "calendar": "Schedule → Calendar: the dub schedule as a week or month calendar. Tap a day to see what drops then. Switch back to List at the top.", "shows": "Discover → Airing now: every show with current or upcoming dub activity, one row per show (seasons are grouped inside). Sort or filter by genre; use the button on a row to set a status or star it.", "library": "Discover → All shows: every anime with an English dub (about 4,800 shows). Search by name, filter by your lists, format, genre or what's on your services, and sort by title, year, score or genre. Typing a name also offers a voice actor & character search.", "search": "Discover → All shows: every anime with an English dub (about 4,800 shows). Search by name, filter by your lists, format, genre or what's on your services, and sort by title, year, score or genre. Typing a name also offers a voice actor & character search.", "va": "Discover → Voice actors. Search an English voice actor or a character (e.g. “Goku” shows Sean Schemmel in Dragon Ball Z). Discover: new and upcoming roles for your favorite actors and more. Favorites: actors you starred. Correlations: actors and pairs who keep turning up in your shows; a pair shows the shows they share and the ones together you haven't watched. Together: pick 2+ actors to see every show they're all in, split into Watched and Not watched yet. Data from AniList, cached after the first load.", "settings": "Your streaming services, notifications, region (TMDB key), data sources, and Backup & sync.", "backup": "Keep your own copy of your lists and watched episodes: export or import a file, automatic backups to a folder (or Dropbox / email), and Dropbox sync with the Dub Tracker website. Each person backs up their own data.", "help": "Short how-tos for everything in Dub Tracker, including how the menu is organised.", "show": "Everything about one show: synopsis, Story arcs (sagas and their episode ranges), the English dub cast (tap an actor to see their other roles), where to watch, the trailer, Seasons & related (previous / next), and an episode tracker for each season. The status and ★ Favorite apply per season.", "actor": "An English voice actor and every anime role AniList lists for them. Sort by your lists, year, name or genre, or filter by genre. Shows already in your lists are marked; tap a show to open it."};
+const PAGE_INFO = {"home": "Your daily dub dashboard, top to bottom: English dub episodes out today, your Currently watching shows with the next episode and your progress, your starred Favorites with where you can watch them, and the latest episode that aired for your shows. \"Not for me\" shows never appear here. Tap the pencil (or long-press a section title) to rearrange sections; + is Quick add; Watch next is your next episode.", "schedule": "Schedule → List: every English dub listing in one list: dated episodes, simulcasts and announcements. Search, or open the filter panel to sort (date, title, service, genre) and narrow by type, service or genre. Pull down to refresh. Switch to Calendar at the top.", "calendar": "Schedule → Calendar: the dub schedule as a week or month calendar. Tap a day to see what drops then. Switch back to List at the top.", "shows": "Discover → Airing now: every show with current or upcoming dub activity, one row per show (seasons are grouped inside). Sort or filter by genre; use the button on a row to set a status or star it.", "library": "Discover → All shows: every anime with an English dub (about 4,800 shows). Search by name, filter by your lists, format, genre or what's on your services, and sort by title, year, score or genre. Typing a name also offers a voice actor & character search.", "search": "Discover → All shows: every anime with an English dub (about 4,800 shows). Search by name, filter by your lists, format, genre or what's on your services, and sort by title, year, score or genre. Typing a name also offers a voice actor & character search.", "va": "Discover → Voice actors. Search an English voice actor or a character (e.g. “Goku” shows Sean Schemmel in Dragon Ball Z). Discover: new and upcoming roles for your favorite actors and more. Favorites: actors you starred. Correlations: actors and pairs who keep turning up in your shows; a pair shows the shows they share and the ones together you haven't watched. Together: pick 2+ actors to see every show they're all in, split into Watched and Not watched yet. Data from AniList, cached after the first load.", "settings": "Your streaming services, notifications, region (TMDB key), data sources, and Backup & sync.", "backup": "Keep your own copy of your lists and watched episodes: export or import a file, automatic backups to a folder (or Dropbox / email), and Dropbox sync with the Dub Tracker website. Each person backs up their own data.", "help": "Short how-tos for everything in Dub Tracker, including how the menu is organised.", "show": "Everything about one show: synopsis, Story arcs (sagas and their episode ranges), the English dub cast (tap an actor to see their other roles), where to watch, the trailer, Seasons & related (previous / next), and an episode tracker for each season. The status and ★ Favorite apply per season.", "actor": "An English voice actor and every anime role AniList lists for them. Sort by your lists, year, name or genre, or filter by genre. Shows already in your lists are marked; tap a show to open it.", "foryou": "New English dubs for your Plan to watch shows (and new seasons of your shows), recommendations from AniList limited to English-dubbed shows (Because you liked…), and Leaving soon.", "stats": "Hours watched, top genres, the voice actors you've heard most, and your year in review. Calculated on this device from your lists.", "family": "Opt-in: publish a read-only copy of your lists to your own Dropbox and share the link with family; paste their links to see their lists."};
 const INFO_STATUSES = "Statuses: Currently watching, Plan to watch, Watched, Not for me (pick one). ★ Favorite is separate and can be added on top of any status.";
 $('#infoBtn').onclick = () => { const p = route().parts[0] || 'home', d = $('#dlg'); const t = p === 'show' || p === 'actor' ? $('#title').textContent : ($('#title').textContent || 'Dub Tracker');
   d.innerHTML = `<div class="dlg-in"><h3>${esc(t)}</h3><div class="sub" style="font-size:14px;color:var(--mid);white-space:pre-line">${esc((PAGE_INFO[p] || PAGE_INFO.home) + '\n\n' + INFO_STATUSES)}</div><div style="display:flex;justify-content:flex-end;margin-top:12px"><button class="ghost" id="dc">Got it</button></div></div>`;
   d.hidden = false; $('#dc').onclick = () => d.hidden = true; };
+$('#shareBtn').onclick = () => { if (shareCur) shareLink(shareCur.path, shareCur.title); };
+setOffline();
 $('#refreshBtn').onclick = () => { feedData = null; feedLoading = null; loadFeed(); toast('Refreshing…'); };
 const IMG_WH = { poster: [52, 74], 'poster big': [120, 170], avatar: [46, 46] };
 const img = (src, cls = 'poster') => { const [w, h] = IMG_WH[cls] || [52, 74]; return `<img class="${cls}" loading="lazy" decoding="async" width="${w}" height="${h}" alt="" ${src ? `src="${esc(src)}"` : ''}>`; };
@@ -322,8 +356,74 @@ function watchedCount(key) { let n = 0; for (const w of watchedSet) if (w.lastIn
 
 const homeGenre = { genre: sessionStorage.getItem('dt.homeGenre') || '' };
 const BOOT = Date.now();
+// ---------------- v7.5 Home: rearrange mode, Watch next, new-dub alerts ----------------
+let homeEdit = false;
+function homeEditView() {
+  const l = layout();
+  setView(`<div class="editbar">${mi('edit', 20)}<div class="grow"><b>Rearrange Home</b><div class="sub">Drag ${mi('drag_indicator', 14)} or use the arrows. ${mi('visibility', 14)} = open, ${mi('visibility_off', 14)} = starts collapsed. Shared with the Android app.</div></div><button id="hreset">Reset</button><button class="primary" id="hdone">Done</button></div>
+    <div id="hsecs">${l.order.map((id, i) => { const c = l.collapsed.includes(id); return `<div class="section-h edit" data-sec="${id}"><span class="drag" data-drag="${i}" title="Drag to move">${mi('drag_indicator', 22)}</span><h2 class="${c ? 'dim' : ''}">${SECTION_NAMES[id]}</h2><span class="sp"></span>
+      <button class="ib sm" data-vis="${id}" title="${c ? 'Starts collapsed' : 'Open'}" aria-label="${c ? 'Show expanded' : 'Collapse'}">${mi(c ? 'visibility_off' : 'visibility', 20)}</button>
+      <button class="ib sm" data-mv="${i}:-1" ${i ? '' : 'disabled'} aria-label="Move up">${mi('keyboard_arrow_up', 22)}</button><button class="ib sm" data-mv="${i}:1" ${i < l.order.length - 1 ? '' : 'disabled'} aria-label="Move down">${mi('keyboard_arrow_down', 22)}</button></div>`; }).join('')}</div>`);
+  const move = (i, j) => { const o = [...l.order]; o.splice(j, 0, o.splice(i, 1)[0]); setLayout(Object.assign(l, { order: o })); };
+  $('#hdone').onclick = () => { homeEdit = false; render(); };
+  $('#hreset').onclick = () => setLayout({ order: DEFAULT_ORDER, collapsed: ['watched', 'notforme'], sort: {}, onMine: [] });
+  view.querySelectorAll('[data-vis]').forEach(b => b.onclick = () => { const id = b.dataset.vis; l.collapsed = l.collapsed.includes(id) ? l.collapsed.filter(x => x !== id) : [...l.collapsed, id]; setLayout(l); });
+  view.querySelectorAll('[data-mv]').forEach(b => b.onclick = () => { const [i, d] = b.dataset.mv.split(':').map(Number); move(i, i + d); });
+  view.querySelectorAll('[data-drag]').forEach(hd => hd.onpointerdown = ev => {
+    ev.preventDefault(); const row = hd.closest('.section-h'), rows = [...view.querySelectorAll('[data-sec]')], from = +hd.dataset.drag, y0 = ev.clientY;
+    const mids = rows.map(r => { const b = r.getBoundingClientRect(); return b.top + b.height / 2; }); let to = from;
+    hd.setPointerCapture(ev.pointerId); row.classList.add('dragging');
+    hd.onpointermove = e => { const dy = e.clientY - y0; row.style.transform = `translateY(${dy}px)`; const y = mids[from] + dy; to = mids.filter((m, k) => k !== from && m < y).length; rows.forEach((r, k) => { if (r === row) return; const sh = from < to ? (k > from && k <= to ? -1 : 0) : (k >= to && k < from ? 1 : 0); r.style.transform = sh ? `translateY(${sh * row.offsetHeight}px)` : ''; }); };
+    hd.onpointerup = hd.onpointercancel = () => { hd.onpointermove = hd.onpointerup = hd.onpointercancel = null; rows.forEach(r => r.style.transform = ''); row.classList.remove('dragging'); if (to !== from) move(from, to); };
+  });
+}
+/** Watch next: the next unwatched, already-released episode of the Currently watching show you touched most recently. */
+function watchNext(all, sched, now) {
+  const out = [];
+  for (const e of all.filter(x => x.status === ST.WATCHING)) {
+    const ss = sched.filter(s => s.showKey === e.key && s.ep), dubbed = ss.filter(s => s.air <= now).reduce((m, s) => Math.max(m, s.ep), 0);
+    const m = e.media, total = epCount(e), avail = ss.length ? Math.max(dubbed, m && m.status === 'FINISHED' ? total : 0) : total;
+    if (!avail) continue;
+    let n = 1; while (n <= avail && watchedSet.has(e.key + '#' + n)) n++;
+    if (n > avail) continue;
+    const d = ss.find(s => s.ep === n); out.push({ e, n, svc: d && d.service, at: data.watchedAt[e.key] || e.at || 0 });
+  }
+  return out.sort((a, b) => b.at - a.at);
+}
+// New English dubs for Plan to watch shows: data/newdubs.json (the feed Action diffs the dub catalog every 6 h). Checked after Home has loaded.
+let newDubs = null, newDubsLoading = false; const newDubRel = ls.get('dt.ndrel', {});
+function loadNewDubs() {
+  if (newDubs || newDubsLoading) return; newDubsLoading = true;
+  fetch('data/newdubs.json', { cache: 'no-cache' }).then(r => r.ok ? r.json() : {}).catch(() => ({})).then(async j => {
+    newDubs = j.items || {}; newDubsLoading = false;
+    const need = Object.keys(newDubs).map(Number).filter(m => !newDubRel[m]).slice(0, 100);   // which new dubs are new seasons of your shows
+    for (let i = 0; i < need.length; i += 50) try { const d = await anilist('query($ids:[Int]){Page(perPage:50){media(idMal_in:$ids,type:ANIME){idMal relations{edges{relationType node{idMal}}}}}}', { ids: need.slice(i, i + 50) });
+      for (const m of d.Page.media) newDubRel[m.idMal] = m.relations.edges.filter(x => ['PREQUEL', 'PARENT'].includes(x.relationType) && x.node.idMal).map(x => x.node.idMal); need.slice(i, i + 50).forEach(x => newDubRel[x] = newDubRel[x] || []); ls.set('dt.ndrel', newDubRel); } catch { break; }
+    render(); notifyNewDubs();
+  });
+}
+function alertItems() {
+  if (!newDubs) return [];
+  const byMal = {}; for (const [k, v] of Object.entries(data.library)) if (v.malId) byMal[v.malId] = Object.assign({ key: k }, v);
+  const out = [];
+  for (const [mid, it] of Object.entries(newDubs)) { const m = +mid, own = byMal[m];
+    if (own && own.status === ST.PLAN) { out.push({ malId: m, title: own.title || it.t, why: 'English dub announced', at: it.at }); continue; }
+    if (own) continue;
+    const pre = (newDubRel[m] || []).map(p => byMal[p]).find(x => x && x.status !== ST.NOT_FOR_ME);
+    if (pre) out.push({ malId: m, title: it.t || 'New season', why: 'New season of ' + pre.title + ' dubbed', at: it.at, c: catalogData && catalogData.byMal[m] && catalogData.byMal[m].c });
+  }
+  return out.sort((a, b) => b.at - a.at);
+}
+function notifyNewDubs() {
+  if (!alertCfg.on || !('Notification' in window) || Notification.permission !== 'granted') return;
+  const done = ls.get('dt.ndNotified', {}), fresh = alertItems().filter(a => !done[a.malId]);
+  for (const a of fresh.slice(0, 3)) { done[a.malId] = Date.now(); const opt = { body: a.why + '.', icon: 'icons/icon-192.png', tag: 'newdub-' + a.malId, data: { url: location.pathname + '#/show/' + a.malId } };
+    (navigator.serviceWorker && navigator.serviceWorker.ready ? navigator.serviceWorker.ready.then(r => r.showNotification(a.title, opt)) : Promise.reject()).catch(() => { try { new Notification(a.title, opt); } catch { } }); }
+  fresh.forEach(a => done[a.malId] = done[a.malId] || Date.now()); ls.set('dt.ndNotified', done);
+}
 function pageHome() {
   setTitle('Home');
+  if (homeEdit) return homeEditView();
   // v7.3: on a cold start, hold Home for up to 0.8 s while the dub schedule loads, so sections don't jump down as it arrives
   if (!feedData && Date.now() - BOOT < 800) { loadFeed(); setView('<div data-key="skel-home"><div class="skel" style="height:22px;margin:0 14px 6px"></div><div class="skel" style="height:150px;margin:12px"></div><div class="skel" style="height:110px;margin:12px"></div><div class="skel" style="height:110px;margin:12px"></div></div>'); setTimeout(render, 820 - (Date.now() - BOOT)); return; }
   const all = libEntries();
@@ -343,7 +443,13 @@ function pageHome() {
     watched: () => all.filter(e => e.status === ST.WATCHED),
     notforme: () => all.filter(e => e.status === ST.NOT_FOR_ME)
   };
-  let h = `<div class="sub" style="padding:2px 14px;display:flex"><span style="flex:1">${new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' })}</span>${genreSelect(homeGenre, 'data-hgenre')}&nbsp;&nbsp;<a href="javascript:void 0" id="arrange" style="align-self:center">Arrange</a></div>`;
+  let h = `<div class="sub" style="padding:2px 8px 2px 14px;display:flex;align-items:center;gap:4px"><span style="flex:1">${new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' })}</span>${genreSelect(homeGenre, 'data-hgenre')}<button class="ib sm" id="qadd" title="Quick add a show (name, link or screenshot)" aria-label="Quick add">${mi('add', 22)}</button><button class="ib sm" id="hedit" title="Rearrange Home (or long-press a section title)" aria-label="Rearrange Home">${mi('edit', 20)}</button></div>`;
+  if (feedData && !newDubs) setTimeout(loadNewDubs, 1500);
+  const seenNd = ls.get('dt.ndSeen', {}), nd = alertItems().filter(a => !seenNd[a.malId]);
+  if (nd.length) h += `<div class="visit" data-key="ndbanner">${mi('notifications', 20)}<div class="grow" data-go="#/foryou"><b>${nd.length === 1 ? esc(nd[0].title) : nd.length + ' new English dubs for your shows'}</b><div class="sub">${nd.length === 1 ? esc(nd[0].why) : nd.slice(0, 3).map(a => esc(a.title)).join(' · ')}</div></div><button class="ib sm" id="nddis" aria-label="Dismiss" title="Dismiss">${mi('close', 20)}</button></div>`;
+  const wn = watchNext(all, sched, now)[0];
+  if (wn) { const t = wn.e.malId ? titleFor(wn.e.malId, wn.n, {}) : '';
+    h += `<div class="wnext" data-key="wnext" data-go="${showLink(wn.e.key, wn.e.malId)}">${img(wn.e.media && wn.e.media.coverImage.medium)}<div class="grow"><div class="sub" style="color:var(--accent)">${mi('play_arrow', 14)} Watch next</div><div class="t ell">${esc(wn.e.title || titleOf(wn.e.media))}</div><div class="sub ell">Episode ${wn.n}${t ? ': ' + esc(t) : ''}${wn.svc ? ' · ' + esc(wn.svc) : ''}</div></div><button class="primary" id="wnw" title="Mark episode ${wn.n} watched">${mi('check', 18)} Watched</button></div>`; }
   if (!dbx && !all.length) h += `<div class="panel"><h3>Welcome</h3><div class="sub">Start in <a href="#/library">Discover</a>: search every anime with an English dub (or see what's airing now) and pick a status for a show. Already use Dub Tracker elsewhere? <a href="#/backup">Link Dropbox or import a backup</a>.</div></div>`;
   h += firstRunHtml();
   for (const id of L.order) {
@@ -375,7 +481,14 @@ function pageHome() {
     }
   }
   setView(h); bindClicks(view); bindFirstRun();
-  view.querySelectorAll('[data-toggle]').forEach(el => el.onclick = e => { if (e.target.closest('select,button')) return; const id = el.dataset.toggle; const l = layout(); l.collapsed = l.collapsed.includes(id) ? l.collapsed.filter(x => x !== id) : [...l.collapsed, id]; setLayout(l); });
+  $('#hedit').onclick = () => { homeEdit = true; render(); scrollTo(0, 0); };
+  $('#qadd').onclick = () => quickAdd();
+  const ndd = $('#nddis'); if (ndd) ndd.onclick = e => { e.stopPropagation(); for (const a of nd) seenNd[a.malId] = Date.now(); ls.set('dt.ndSeen', seenNd); render(); };
+  const wnw = $('#wnw'); if (wnw) wnw.onclick = e => { e.stopPropagation(); toggleEp(wn.e.key, wn.n); toast(`Episode ${wn.n} marked watched`); };
+  let lpT = null, lpFired = false;   // long-press a section title: rearrange mode
+  view.querySelectorAll('[data-toggle]').forEach(el => { el.onpointerdown = e => { if (e.target.closest('select,button')) return; lpFired = false; clearTimeout(lpT); lpT = setTimeout(() => { lpFired = true; homeEdit = true; render(); }, 600); };
+    el.onpointerup = el.onpointerleave = el.onpointercancel = () => clearTimeout(lpT); el.oncontextmenu = e => { e.preventDefault(); homeEdit = true; render(); }; });
+  view.querySelectorAll('[data-toggle]').forEach(el => el.onclick = e => { if (lpFired) { lpFired = false; return; } if (e.target.closest('select,button')) return; const id = el.dataset.toggle; const l = layout(); l.collapsed = l.collapsed.includes(id) ? l.collapsed.filter(x => x !== id) : [...l.collapsed, id]; setLayout(l); });
   // v7.4: one sort button per section opens a menu (sort by ✓, ascending / descending, only on my services), like the app
   view.querySelectorAll('[data-smenu]').forEach(el => el.onclick = e => { e.stopPropagation(); const id = el.dataset.smenu, l = layout(); const [by, asc] = sortOf(l, id);
     popMenu(el, sortOptions(id).map(o => ({ icon: o === by ? 'check' : '', label: o, on: () => { const a = ['Name', 'Genre', 'Next episode', 'Availability'].includes(o) || (id === 'today' && o === 'Date'); const l2 = layout(); l2.sort = Object.assign({}, l2.sort, { [id]: o + ':' + (a ? 'asc' : 'desc') }); setLayout(l2); } }))
@@ -384,20 +497,7 @@ function pageHome() {
         { sep: true }, { icon: l.onMine.includes(id) ? 'check_box' : 'check_box_outline_blank', label: 'Only shows on my services', on: () => { const l2 = layout(); l2.onMine = l2.onMine.includes(id) ? l2.onMine.filter(x => x !== id) : [...l2.onMine, id]; setLayout(l2); } }])); });
   view.querySelectorAll('[data-dir]').forEach(el => el.onclick = () => { const id = el.dataset.dir, l = layout(); const [by, asc] = sortOf(l, id); l.sort = Object.assign({}, l.sort, { [id]: by + ':' + (asc ? 'desc' : 'asc') }); setLayout(l); });
   view.querySelectorAll('[data-mine]').forEach(el => el.onclick = () => { const id = el.dataset.mine, l = layout(); l.onMine = l.onMine.includes(id) ? l.onMine.filter(x => x !== id) : [...l.onMine, id]; setLayout(l); });
-  $('#arrange').onclick = arrangeDialog;
   view.querySelectorAll('[data-hgenre]').forEach(el => el.onchange = () => { homeGenre.genre = el.value; sessionStorage.setItem('dt.homeGenre', el.value); render(); });
-}
-function arrangeDialog() {
-  const l = layout();
-  setView(`<div class="panel"><h3>Arrange Home</h3><div class="sub">Move sections up or down; unticked sections start collapsed. Shared with the Android app.</div>
-    ${l.order.map((id, i) => `<div class="row" style="cursor:default"><input type="checkbox" data-c="${id}" ${l.collapsed.includes(id) ? '' : 'checked'}><span class="grow">${SECTION_NAMES[id]}</span><button class="ib sm" data-up="${i}" ${i ? '' : 'disabled'} aria-label="Move up">${mi('keyboard_arrow_up')}</button><button class="ib sm" data-down="${i}" ${i < l.order.length - 1 ? '' : 'disabled'} aria-label="Move down">${mi('keyboard_arrow_down')}</button></div>`).join('')}
-    <div style="display:flex;gap:8px;margin-top:10px"><button class="primary" id="done">Done</button><button id="reset">Reset</button></div></div>`);
-  const mv = (i, d) => { const o = [...l.order]; o.splice(i + d, 0, o.splice(i, 1)[0]); l.order = o; data.homeLayout = l; arrangeDialog(); };
-  view.querySelectorAll('[data-up]').forEach(b => b.onclick = () => mv(+b.dataset.up, -1));
-  view.querySelectorAll('[data-down]').forEach(b => b.onclick = () => mv(+b.dataset.down, 1));
-  view.querySelectorAll('[data-c]').forEach(c => c.onchange = () => { l.collapsed = c.checked ? l.collapsed.filter(x => x !== c.dataset.c) : [...l.collapsed, c.dataset.c]; });
-  $('#done').onclick = () => setLayout(l);
-  $('#reset').onclick = () => setLayout({ order: DEFAULT_ORDER, collapsed: ['watched', 'notforme'], sort: {}, onMine: [] });
 }
 
 let searchState = { q: '', results: [], busy: false };
@@ -421,7 +521,7 @@ function pageActor(parts) {
     anilist(`query($id:Int){Staff(id:$id){id name{full} image{large} description(asHtml:false) characterMedia(perPage:50,sort:START_DATE_DESC){edges{characters{name{full}} node{id idMal title{english romaji} coverImage{large medium} format seasonYear startDate{year}}}}}}`, { id })
       .then(d => { actorCache[id] = d.Staff; render(); }, e => toast(e.message)); return;
   }
-  setTitle(a.name.full);
+  setTitle(a.name.full); shareCur = { path: `#/actor/${id}`, title: a.name.full + ' (English voice actor)' };
   const myMal = new Set(Object.values(data.library).map(v => v.malId).filter(Boolean));
   let roles = a.characterMedia.edges.filter(e => e.node.idMal || e.node.id).map(e => ({ m: e.node, ch: (e.characters[0] || { name: {} }).name.full }));
   roles = roles.filter(r => genreOk(actorSort, r.m.idMal));
@@ -614,6 +714,7 @@ function vaBody() {
       <div class="chips">${S.pick.map(x => `<span class="pick on" data-unpick="${x.id}"><img src="${esc(x.img || '')}" alt="">${esc(x.name)} ${mi('close', 16)}</span>`).join('')}${favs.map(f => `<span class="pick" data-fpick="${f.id}"><img src="${esc(f.image || '')}" alt="">+ ${esc(f.name)}</span>`).join('')}</div>`;
     if (S.pick.length < 2) h += '<div class="hint">Pick at least two actors.</div>';
     else { S.pick.forEach(x => loadCredits(x.id)); const t = togetherOf(S.pick.map(x => x.id)), names = S.pick.map(x => x.name);
+      shareCur = { path: '#/together/' + S.pick.map(x => x.id).join(','), title: names.join(' + ') + ' together' }; $('#shareBtn').hidden = false;
       if (!t) h += `<div class="hint">Loading roles…</div>`;
       else if (!t.watched.length && !t.notWatched.length) h += `<div class="hint">No show has all ${S.pick.length} of them.</div>`;
       else h += dHead(`Watched (${t.watched.length})`, 'In your lists as Watched or Currently watching') + (t.watched.map(r => togetherRow(r, names)).join('') || '<div class="hint">None yet.</div>')
@@ -881,8 +982,15 @@ async function loadFull(malId, now) {
 }
 loadFull.p = {};
 async function loadFullNow(malId, now) {
+  const saved = await eptDB.get('full', +malId).catch(() => null);
+  if (saved && saved.m) { cacheMedia(saved.m); fullCache[malId] = saved.m;
+    if (navigator.onLine && Date.now() - saved.at > 12 * 3600000) setTimeout(() => loadFullNet(malId).then(render, () => { }), 1500);
+    return saved.m; }
+  return loadFullNet(malId, now);
+}
+async function loadFullNet(malId, now) {
   const d = await anilist(`query($id:Int){Media(idMal:$id,type:ANIME){${MEDIA_FIELDS} description(asHtml:false) genres averageScore trailer{id site} streamingEpisodes{title thumbnail} externalLinks{site url type} relations{edges{relationType node{idMal type format seasonYear title{english romaji} coverImage{medium}}}}}}`, { id: malId }, now);
-  cacheMedia(d.Media); persistMedia(); return (fullCache[malId] = d.Media);
+  cacheMedia(d.Media); persistMedia(); if (d.Media) eptDB.put('full', +malId, { at: Date.now(), m: d.Media }).catch(() => { }); return (fullCache[malId] = d.Media);
 }
 const ONE_PIECE = [['East Blue', 61], ['Entering into the Grand Line', 16], ['Introducing Chopper at Drum Kingdom', 15], ['Alabasta', 38], ['TV Original', 13], ['Skypiea', 52], ['Escape! The Naval Fortress & The Foxy Pirate Crew', 33], ['Water Seven', 35], ['Enies Lobby', 73], ['Thriller Bark', 45], ['Sabaody Archipelago', 26], ['Amazon Lily', 14], ['Impel Down', 35], ['Marineford', 60], ['Fish-Man Island', 62], ['Punk Hazard', 50], ['Dressrosa', 118], ['Zou', 36], ['Whole Cake Island', 109], ['Wano Country', 197], ['Egghead', 67], ['Elbaph', -1]];
 // v7.2: story arcs for big shows ship with the site (data/arcs.json: curated sagas + Wikipedia series overviews), loaded on first show page.
@@ -918,11 +1026,16 @@ function loadJikanPage(malId, page, airing) {
   }).catch(() => { setJikanDead(); }).finally(() => { setTimeout(() => delete jikanBusy[k], retry); });
 }
 const jEp = (malId, n) => { const p = jikanEps[malId] && jikanEps[malId][Math.ceil(n / 100)]; return p && p.find(e => e.n === n); };
+let dlgTok = null;   // whichever dialog is on screen; late network answers for an older one are dropped
 async function episodeInfo(malId, key, n, title) {
-  const d = $('#dlg'); const e = Object.assign({ t: epTitle[n] }, jEp(malId, n) || {}); const dub = allSched().find(s => s.malId === malId && s.ep === n);
-  const show = body => { d.innerHTML = `<div class="dlg-in"><h3>Episode ${n}${e.t ? ': ' + esc(e.t) : ''}</h3>${body}<div style="display:flex;gap:8px;margin-top:12px"><button class="primary" id="dw">${watchedSet.has(key + '#' + n) ? 'Mark unwatched' : 'Mark watched'}</button><button id="dc">Close</button></div></div>`; d.hidden = false;
-    $('#dc').onclick = () => d.hidden = true; $('#dw').onclick = () => { d.hidden = true; toggleEp(key, n); }; };
-  const meta = `<div class="sub">${[e.a ? 'Aired in Japan ' + fmtDate(e.a) : '', dub ? (dub.air <= Date.now() ? 'English dub out ' : 'English dub ') + fmtWhen(dub.air) + (dub.service ? ' · ' + esc(dub.service) : '') : '', e.f ? '<span class="tag pink">Filler</span>' : '', e.r ? '<span class="tag">Recap</span>' : ''].filter(Boolean).join(' · ')}</div>`;
+  const d = $('#dlg'), tok = dlgTok = {}; const e = Object.assign({ t: epTitle[n] }, jEp(malId, n) || {}); const dub = allSched().find(s => s.malId === malId && s.ep === n);
+  const show = body => { if (dlgTok !== tok) return; d.innerHTML = `<div class="dlg-in"><h3>Episode ${n}${e.t ? ': ' + esc(e.t) : ''}</h3>${body}${castBlock}<div style="display:flex;gap:8px;margin-top:12px"><button class="primary" id="dw">${watchedSet.has(key + '#' + n) ? 'Mark unwatched' : 'Mark watched'}</button><button id="dc">Close</button></div></div>`; d.hidden = false;
+    $('#dc').onclick = () => d.hidden = true; $('#dw').onclick = () => { d.hidden = true; toggleEp(key, n); }; bindVL(); };
+  const fk = fillerOf(malId, n); if (fk) e.fl = fk;
+  const cm = castCache[malId] ? castCache[malId].members.filter(x => x.main && (x.role === 'MAIN' || x.role === 'SUPPORTING')).slice(0, 16) : [];
+  const castBlock = cm.length ? `<div class="sub" style="margin-top:10px"><b>Voices in this episode's show</b> · tap one: where else have I heard them?</div><div class="hscroll" style="padding:4px 0">${cm.map((x, i) => `<div class="cast" data-vl="${i}"><img loading="lazy" src="${esc(x.vaImg || '')}" alt=""><div class="ell"><b>${esc(x.va)}</b></div><div class="sub ell">${esc(x.char)}</div></div>`).join('')}</div>` : '';
+  const bindVL = () => d.querySelectorAll('[data-vl]').forEach(el => el.onclick = () => { const x = cm[+el.dataset.vl]; needExtra().then(X => X.voiceLookup(x.vaId, x.va, x.char, malId, () => episodeInfo(malId, key, n, title)), err => toast(err.message)); });
+  const meta = (e.fl ? `<div class="sub">Filler guide: <span class="fl fl-${e.fl}">${FL_NAME[e.fl]}</span></div>` : '') + `<div class="sub">${[e.a ? 'Aired in Japan ' + fmtDate(e.a) : '', dub ? (dub.air <= Date.now() ? 'English dub out ' : 'English dub ') + fmtWhen(dub.air) + (dub.service ? ' · ' + esc(dub.service) : '') : '', e.f ? '<span class="tag pink">Filler</span>' : '', e.r ? '<span class="tag">Recap</span>' : ''].filter(Boolean).join(' · ')}</div>`;
   show(meta + '<div class="sub" style="margin-top:8px">Loading summary…</div>');
   try { const j = await (await fetchT(`https://api.jikan.moe/v4/anime/${malId}/episodes/${n}`)).json(); const x = j.data || {};
     if (d.hidden) return; Object.assign(e, { t: e.t || x.title }); show(meta + `<p style="white-space:pre-line">${esc(x.synopsis || 'No summary available.')}</p>${x.duration ? `<div class="sub">${Math.round(x.duration / 60)} min</div>` : ''}`); }
@@ -962,9 +1075,11 @@ const jikanDead = () => sessionStorage.getItem('dt.jikanDead') === '1';
 const setJikanDead = () => { try { sessionStorage.setItem('dt.jikanDead', '1'); } catch { } };
 const eptDB = (() => {
   let dbp = null;
-  const open = () => dbp || (dbp = new Promise((res, rej) => { const r = indexedDB.open('dubtracker', 1); r.onupgradeneeded = () => r.result.createObjectStore('ept'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }));
+  const open = () => dbp || (dbp = new Promise((res, rej) => { const r = indexedDB.open('dubtracker', 2); r.onupgradeneeded = () => { const db = r.result; for (const n of ['ept', 'full']) if (!db.objectStoreNames.contains(n)) db.createObjectStore(n); }; r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); }));
   return {
     all: () => open().then(db => new Promise(res => { const out = {}; const rq = db.transaction('ept').objectStore('ept').openCursor(); rq.onsuccess = () => { const c = rq.result; if (c) { out[c.key] = c.value; c.continue(); } else res(out); }; rq.onerror = () => res(out); })),
+    get: (store, k) => open().then(db => new Promise(res => { const rq = db.transaction(store).objectStore(store).get(k); rq.onsuccess = () => res(rq.result); rq.onerror = () => res(null); })),
+    put: (store, k, v) => open().then(db => { db.transaction(store, 'readwrite').objectStore(store).put(v, k); }),
     putMany: (entries) => open().then(db => { const st = db.transaction('ept', 'readwrite').objectStore('ept'); for (const [k, v] of entries) st.put(v, k); }),
   };
 })();
@@ -1036,6 +1151,15 @@ function prefetchTitles() {
 }
 const epTitle = {}, castHtml = {}, tmdbText = {};
 let showUi = { malId: 0, arc: -1, select: false, sel: new Set(), trailer: false };
+// v7.5 filler guide: data/filler.json (animefillerlist.com, fetched at build time by tools/build_filler.py), loaded on the first show page.
+let fillerData = null, fillerLoading = null; const fillerSets = {};
+function loadFiller() { if (fillerData || fillerLoading) return; fillerLoading = fetch('data/filler.json').then(r => r.ok ? r.json() : {}).catch(() => ({})).then(j => { fillerData = j; fillerLoading = null; render(); }); }
+const FL_NAME = { c: 'Canon', m: 'Mixed canon/filler', f: 'Filler', a: 'Anime canon' };
+function fillerOf(malId, n) {
+  const f = fillerData && fillerData[malId]; if (!f) return null;
+  if (!fillerSets[malId]) { const m = {}; for (const k of ['c', 'm', 'f', 'a']) for (const r of (f[k] || '').split(',').filter(Boolean)) { const [a, b] = r.split('-').map(Number); for (let i = a; i <= (b || a); i++) m[i] = k; } fillerSets[malId] = m; }
+  return fillerSets[malId][n] || null;
+}
 function pageShow(parts, q) {
   const malId = +parts[1]; const key = q.get('k') || keyForMal(malId);
   if (showUi.malId !== malId) showUi = { malId, arc: -1, select: false, sel: new Set(), trailer: false };
@@ -1043,7 +1167,8 @@ function pageShow(parts, q) {
   const m = fullCache[malId] || mediaCache[malId];
   const cat = catalogData && catalogData.byMal[malId];
   setTitle(m ? titleOf(m) : (cat ? cat.t : 'Show'));
-  if (!fullCache[malId]) loadFull(malId, true).then(render, e => toast(e.message));
+  if (!fullCache[malId]) loadFull(malId, true).then(render, e => { if (!fullCache[malId]) toast(navigator.onLine ? e.message : "You're offline; this show hasn't been saved yet"); });
+  loadFiller();
   const li = data.library[key] || {}; const title = li.title || titleOf(m) || (cat && cat.t) || '';
   const count = Math.max((m && (m.episodes || (m.nextAiringEpisode && m.nextAiringEpisode.episode - 1))) || 0, epCount({ key, media: m })) || (cat && cat.e) || (EPT[malId] && EPT[malId].n) || 0;
   const thumbs = streamThumbs(m, count);
@@ -1063,7 +1188,10 @@ function pageShow(parts, q) {
   const ytSearch = 'https://www.youtube.com/results?search_query=' + encodeURIComponent(title + ' English dub trailer');
   const rw = range.to >= range.from ? Array.from({ length: range.to - range.from + 1 }, (_, i) => range.from + i) : [];
   const wInRange = rw.filter(n => watchedSet.has(key + '#' + n)).length;
-  setView(`<div style="display:flex;gap:14px;padding:12px">${img((m && m.coverImage && m.coverImage.large) || (cat && cat.c), 'poster big')}<div style="flex:1;min-width:0">
+  shareCur = { path: `#/show/${malId}?s=1`, title: title || 'Anime' };
+  const shared = q.get('s') === '1' || isVisitor(), mineNow = !!(li.status || li.fav);
+  const fl = fillerData && fillerData[malId], arcFill = a => { if (!fl) return ''; const c = { c: 0, m: 0, f: 0, a: 0 }; for (let n = a.from; n <= a.to; n++) { const t = fillerOf(malId, n); if (t) c[t]++; } const tot = a.to - a.from + 1; return c.f >= tot * 0.8 ? 'Filler' : c.f >= tot * 0.3 ? 'Some filler' : c.m >= tot * 0.5 ? 'Mixed' : ''; };
+  setView(`${shared ? `<div class="visit" data-key="visit">${mi('share', 18)}<div class="grow"><b>${mineNow ? 'In your lists' : 'Shared with you'}</b><div class="sub">Dub Tracker: free English-dub schedules, casts and where to watch. No account needed.</div></div>${mineNow ? '<a class="chip" href="#/home">Open my list</a>' : '<button class="primary" id="addMine">Add to my list</button>'}</div>` : ''}<div style="display:flex;gap:14px;padding:12px">${img((m && m.coverImage && m.coverImage.large) || (cat && cat.c), 'poster big')}<div style="flex:1;min-width:0">
       <h2 style="margin:0 0 4px;font-size:19px">${esc(title)}</h2><div class="sub">${m ? [fmtLabel(m.format), m.seasonYear, m.episodes ? m.episodes + ' episodes' : null, m.averageScore ? '★ ' + m.averageScore / 10 : null].filter(Boolean).join(' · ') : 'Loading…'}</div>
       ${nextDub ? `<div class="pink" style="margin-top:4px">Next dub: Ep ${nextDub.ep || '?'} · ${fmtWhen(nextDub.air)}${nextDub.service ? ' · ' + esc(nextDub.service) : ''}</div>` : lastDub ? `<div class="sub" style="margin-top:4px">Latest dub: Ep ${lastDub.ep || '?'} · ${fmtDate(lastDub.air)}</div>` : ''}
       <div class="status-btns">${Object.entries(ST_LABEL).map(([s, l]) => `<button data-st="${s}" class="${li.status === s ? 'on' : ''}">${l}</button>`).join('')}
@@ -1072,7 +1200,7 @@ function pageShow(parts, q) {
     ${streams.length ? `<div class="section-h" style="cursor:default"><h2 style="font-size:17px">Watch</h2></div><div class="svcrow" style="padding:0 12px 4px;gap:8px">${streams.map(l => svcBadge(l.site, { url: l.url, large: true })).join('')}</div>` : ''}
     <div class="sub" id="tmdb" style="padding:0 14px">${esc(tmdbText[malId] || '')}</div>
     ${arcs && arcs.named ? `<div class="section-h" style="cursor:default"><h2 style="font-size:17px">Story arcs</h2><span class="sub">${arcs.length} arcs</span></div><div class="arcs">${arcs.map((a, i) => { const len = a.to - a.from + 1, ww = Array.from({ length: len }, (_, j) => a.from + j).filter(n => watchedSet.has(key + '#' + n)).length;
-      return `<div class="arc ${/filler/i.test(a.name) ? 'filler' : ''} ${i === U.arc ? 'on' : ''}" data-arcgo="${i}"><span class="n">${i + 1}</span><span class="nm">${esc(a.name)}</span><span class="r ${ww === len ? 'done' : ''}">Ep ${a.from}–${a.to}${ww ? ' · ' + ww + '✓' : ''}</span></div>`; }).join('')}<div class="sub" style="padding:4px 10px 2px">Source: ${esc(arcs.src)}</div></div>` : ''}
+      return `<div class="arc ${/filler/i.test(a.name) ? 'filler' : ''} ${i === U.arc ? 'on' : ''}" data-arcgo="${i}"><span class="n">${i + 1}</span><span class="nm">${esc(a.name)}</span><span class="r ${ww === len ? 'done' : ''}">Ep ${a.from}–${a.to}${ww ? ' · ' + ww + '✓' : ''}${arcFill(a) ? ` · <span class="fl">${arcFill(a)}</span>` : ''}</span></div>`; }).join('')}<div class="sub" style="padding:4px 10px 2px">Source: ${esc(arcs.src)}${fl ? ' · filler guide: <a href="' + esc(fl.src) + '" target="_blank" rel="noopener">animefillerlist.com</a>' : ''}</div></div>` : ''}
     <div class="section-h" style="cursor:default"><h2 style="font-size:17px">Trailer</h2><span class="sp"></span><a class="chip" target="_blank" rel="noopener" href="${esc(ytSearch)}">Find English dub trailer ↗</a></div>
     ${tr ? (U.trailer ? `<div class="yt"><iframe src="https://www.youtube-nocookie.com/embed/${esc(tr)}?autoplay=1&rel=0&playsinline=1" title="Trailer" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe></div>`
       : `<div class="yt" id="ytgo" role="button" aria-label="Play trailer"><img loading="lazy" src="https://i.ytimg.com/vi/${esc(tr)}/hqdefault.jpg" alt=""><span class="play">${mi('play_circle', 64)}</span></div>`) : '<div class="sub" style="padding:0 14px">No trailer on AniList — use “Find English dub trailer”.</div>'}
@@ -1084,7 +1212,7 @@ function pageShow(parts, q) {
     ${U.select ? `<div class="selbar"><span>${U.sel.size} selected</span><span class="sp"></span><button id="sall">All</button><button class="primary" id="smw">Watched</button><button id="smu">Unwatched</button></div>` : ''}
     <div class="sub" style="padding:0 14px">${U.select ? 'Tap episodes to select them.' : 'Tap an episode to mark it watched · ⓘ for details.'}</div>
     <div class="eps">${rw.map(n => { const t = thumbs[n], j = jEp(malId, n); epTitle[n] = titleFor(malId, n, thumbs); const d = sched.find(s => s.ep === n);
-      return `<div class="ep ${watchedSet.has(key + '#' + n) ? 'w' : ''} ${U.sel.has(n) ? 'sel' : ''}" data-ep="${n}"><span class="c">${U.select ? mi(U.sel.has(n) ? 'check_box' : 'check_box_outline_blank', 22) : mi(watchedSet.has(key + '#' + n) ? 'check_circle' : 'radio_button_unchecked', 22)}</span>${t && t.thumbnail ? `<img loading="lazy" src="${esc(t.thumbnail)}" alt="">` : ''}<div style="min-width:0;flex:1"><div class="ell">${n}. ${esc(epTitle[n] || 'Episode ' + n)}</div><div class="sub">${[d ? (d.air <= Date.now() ? 'Dub out' : 'Dub ' + fmtWhen(d.air)) : '', j && j.f ? 'Filler' : '', j && j.r ? 'Recap' : ''].filter(Boolean).join(' · ')}</div></div><span class="info" data-act data-info="${n}" title="Episode info">${mi('info', 20)}</span></div>`; }).join('') || '<div class="hint">Episode count not known yet.</div>'}</div>`);
+      return `<div class="ep ${watchedSet.has(key + '#' + n) ? 'w' : ''} ${U.sel.has(n) ? 'sel' : ''}" data-ep="${n}"><span class="c">${U.select ? mi(U.sel.has(n) ? 'check_box' : 'check_box_outline_blank', 22) : mi(watchedSet.has(key + '#' + n) ? 'check_circle' : 'radio_button_unchecked', 22)}</span>${t && t.thumbnail ? `<img loading="lazy" src="${esc(t.thumbnail)}" alt="">` : ''}<div style="min-width:0;flex:1"><div class="ell">${n}. ${esc(epTitle[n] || 'Episode ' + n)}</div><div class="sub">${[d ? (d.air <= Date.now() ? 'Dub out' : 'Dub ' + fmtWhen(d.air)) : '', fillerOf(malId, n) ? `<span class="fl fl-${fillerOf(malId, n)}">${FL_NAME[fillerOf(malId, n)]}</span>` : (j && j.f ? 'Filler' : ''), j && j.r ? 'Recap' : ''].filter(Boolean).join(' · ')}</div></div><span class="info" data-act data-info="${n}" title="Episode info">${mi('info', 20)}</span></div>`; }).join('') || '<div class="hint">Episode count not known yet.</div>'}</div>`);
   bindClicks(view);
   view.querySelectorAll('[data-st]').forEach(b => b.onclick = () => setStatus(key, title, malId, b.dataset.st));
   view.querySelector('[data-fav]').onclick = () => toggleFav(key, title, malId);
@@ -1099,10 +1227,11 @@ function pageShow(parts, q) {
     b.ontouchend = b.ontouchmove = () => { if (lp !== 'fired') clearTimeout(lp); };
   });
   view.querySelectorAll('[data-info]').forEach(b => b.onclick = () => episodeInfo(malId, key, +b.dataset.info, title));
+  const am = $('#addMine'); if (am) am.onclick = () => { update(key, title, malId, x => x.status = x.status || ST.PLAN); toast('Added to Plan to watch. Find it on Home.'); };
   const sm = $('#selm'); if (sm) sm.onclick = () => { U.select = !U.select; U.sel.clear(); render(); };
-  const markSel = on => { for (const n of U.sel) on ? watchedSet.add(key + '#' + n) : watchedSet.delete(key + '#' + n); data.watchedAt[key] = Date.now(); if (on && !li.status) update(key, title, malId, x => x.status = ST.WATCHING); toast(`${U.sel.size} episodes marked ${on ? 'watched' : 'unwatched'}`); U.sel.clear(); U.select = false; save(); render(); };
+  const markSel = on => { logWatch([...U.sel].map(n => key + '#' + n).filter(e => on !== watchedSet.has(e)), on); for (const n of U.sel) on ? watchedSet.add(key + '#' + n) : watchedSet.delete(key + '#' + n); data.watchedAt[key] = Date.now(); if (on && !li.status) update(key, title, malId, x => x.status = ST.WATCHING); toast(`${U.sel.size} episodes marked ${on ? 'watched' : 'unwatched'}`); U.sel.clear(); U.select = false; save(); render(); };
   if (U.select) { $('#sall').onclick = () => { rw.forEach(n => U.sel.add(n)); render(); }; $('#smw').onclick = () => markSel(true); $('#smu').onclick = () => markSel(false); }
-  const aw = $('#allw'); if (aw) aw.onclick = () => { const on = wInRange < rw.length; rw.forEach(n => on ? watchedSet.add(key + '#' + n) : watchedSet.delete(key + '#' + n)); data.watchedAt[key] = Date.now(); save(); render(); };
+  const aw = $('#allw'); if (aw)  aw.onclick = () => { const on = wInRange < rw.length; logWatch(rw.map(n => key + '#' + n).filter(e => on !== watchedSet.has(e)), on); rw.forEach(n => on ? watchedSet.add(key + '#' + n) : watchedSet.delete(key + '#' + n)); data.watchedAt[key] = Date.now(); save(); render(); };
   const yg = $('#ytgo'); if (yg) yg.onclick = () => { U.trailer = true; render(); };
   const dEl = $('#desc'); if (dEl) dEl.onclick = () => { dEl.textContent = desc; };
   if (ls.get('dt.tmdbKey', '')) tmdbProviders(malId, (m && m.title && (m.title.english || m.title.romaji)) || title, m && m.format === 'MOVIE').then(p => { const el = $('#tmdb'); if (el && p) el.textContent = tmdbText[malId] = p.length ? 'Streaming in the US (TMDB): ' + p.join(', ') : 'TMDB: no US streaming listed.'; }, () => {});
@@ -1113,7 +1242,7 @@ function pageShow(parts, q) {
 }
 
 // ---------------- backup (download / import / Dropbox), help, alerts ----------------
-const HELP = [["Getting around", "The menu (☰) has five places. Home: your shows and what's next. Schedule: every English dub episode, as a List or a Calendar. Discover: find any dubbed show (All shows), dubs airing now (Airing now), and voice actors and characters (Voice actors). Settings: your services, alerts, region and Backup & sync. Help: this page. The back arrow (the ← back arrow at the top, or your browser's back button) returns you to the exact spot in the list you came from."], ["Add a show", "Go to Discover → All shows, type the name and tap the show. On its page pick a status. You can also tap a show anywhere in Home or Schedule. Typing a name also offers “Search voice actors & characters” if you meant a person or character."], ["Statuses and the ★ favorite", "Each show has one status: Currently watching, Plan to watch, Watched, or Not for me (hides it from Home). The ★ Favorite is separate: star the shows you love on top of any status. Favorites get alerts for new episodes and seasons."], ["Story arcs, seasons and episodes", "A show page lists its Story arcs (for example Dragon Ball Z's sagas or One Piece's arcs) near the top, so you can size up a show before you start it. Seasons & related shows the previous and next seasons. Tap an episode to mark it watched; “Mark all watched” does a season; tap Select… (or long-press) to mark several. Tap ⓘ for an episode's details."], ["Sort and filter by genre", "Every list with a sort menu (Home sections, Schedule, Discover, a voice actor's roles) can sort by Genre, and the genre pills (“Any genre”, Action, Comedy…) narrow the list to one genre."], ["Home", "Home shows today's dub episodes, Currently watching, Favorites, Plan to watch, Previously aired, Watched and Not for me. Tap a section title to fold it, use its menu to sort, filter by genre or show only shows on your services, and tap Arrange to reorder sections."], ["Voice actors and characters", "Discover → Voice actors. Type an actor's name, or a character's name (for example “Goku”) to see who voiced that character in English and in which show. Discover suggests roles for your favorite actors. Star an actor (☆) to make them a favorite. Correlations shows actors and pairs who keep turning up in your shows; tap a pair to see the shows they share and, underneath, the shows they did together that you haven't watched yet. Together: pick two or more actors (⊕ in search results, or tap your favorites) to see every show they're all in, split into Watched and Not watched yet."], ["Connect Dropbox", "Settings → Backup & sync → Link Dropbox, sign in to your own Dropbox and tap Allow. Dub Tracker only sees its own folder (Apps/Dub Tracker). Your lists then sync between the app, the website and your other devices. If it ever says Reconnect, tap Reconnect Dropbox and sign in again; nothing is lost."], ["Back up and restore", "Settings → Backup & sync → Export saves a file you can keep anywhere; Import brings it back (it merges, and the newest change to each show wins). Turn on automatic backups or Dropbox so you never lose your lists. Each person backs up their own data."], ["Use it on iPhone or a computer", "Open animaine.github.io/dub-tracker-web in Safari (iPhone) or any browser. On iPhone tap Share (□↑) → Add to Home Screen to get an app icon. Link the same Dropbox to see the same lists everywhere."], ["Add a TMDB key (optional)", "For exact US streaming availability: make a free account at themoviedb.org → Settings → API → request a key, then paste it in Settings → Region. Without a key the app uses its built-in US filter."], ["Alerts", "Android app: Settings → Notifications chooses alerts for episodes of shows you watch, favorites, new seasons, availability and dub news. Website: Settings → Alerts shows a browser notification for new dub episodes of your shows while the site (or Home Screen app) is open."]];
+const HELP = [["Getting around", "The menu (☰) has the main places, plus For you, Stats and Family. Home: your shows and what's next. Schedule: every English dub episode, as a List or a Calendar. Discover: find any dubbed show (All shows), dubs airing now (Airing now), and voice actors and characters (Voice actors). Settings: your services, alerts, region and Backup & sync. Help: this page. The back arrow (the ← back arrow at the top, or your browser's back button) returns you to the exact spot in the list you came from."], ["Add a show", "Go to Discover → All shows, type the name and tap the show. On its page pick a status. You can also tap a show anywhere in Home or Schedule. Typing a name also offers “Search voice actors & characters” if you meant a person or character."], ["Statuses and the ★ favorite", "Each show has one status: Currently watching, Plan to watch, Watched, or Not for me (hides it from Home). The ★ Favorite is separate: star the shows you love on top of any status. Favorites get alerts for new episodes and seasons."], ["Story arcs, seasons and episodes", "A show page lists its Story arcs (for example Dragon Ball Z's sagas or One Piece's arcs) near the top, so you can size up a show before you start it. Seasons & related shows the previous and next seasons. Tap an episode to mark it watched; “Mark all watched” does a season; tap Select… (or long-press) to mark several. Tap ⓘ for an episode's details."], ["Sort and filter by genre", "Every list with a sort menu (Home sections, Schedule, Discover, a voice actor's roles) can sort by Genre, and the genre pills (“Any genre”, Action, Comedy…) narrow the list to one genre."], ["Home", "Home shows today's dub episodes, Currently watching, Favorites, Plan to watch, Previously aired, Watched and Not for me. Tap a section title to fold it, use its menu to sort, filter by genre or show only shows on your services, and tap Arrange to reorder sections."], ["Share a show, actor or Together list", "On a show page, a voice actor's page, or Discover → Voice actors → Together (two or more actors picked), tap Share (the share icon at the top). You get your phone's share sheet (or the link is copied). The link opens the Dub Tracker website for anyone, no app or account needed: they see the show's info, story arcs, cast, trailer and where to watch, with an “Add to my list” button."], ["Rearrange Home", "Tap the pencil at the top of Home, or long-press any section title. In Rearrange mode drag a section by its handle (⋮⋮) or use the arrows; the eye opens or collapses a section by default. Tap Done. The order is shared between the app and the website when you sync."], ["Watch next", "The Watch next card at the top of Home shows the next unwatched episode that's already out (dubbed) for the Currently watching show you touched last. Tap Watched to check it off in one tap, or tap the card to open the show."], ["Voice actors and characters", "Discover → Voice actors. Type an actor's name, or a character's name (for example “Goku”) to see who voiced that character in English and in which show. Discover suggests roles for your favorite actors. Star an actor (☆) to make them a favorite. Correlations shows actors and pairs who keep turning up in your shows; tap a pair to see the shows they share and, underneath, the shows they did together that you haven't watched yet. Together: pick two or more actors (⊕ in search results, or tap your favorites) to see every show they're all in, split into Watched and Not watched yet."], ["Connect Dropbox", "Settings → Backup & sync → Link Dropbox, sign in to your own Dropbox and tap Allow. Dub Tracker only sees its own folder (Apps/Dub Tracker). Your lists then sync between the app, the website and your other devices. If it ever says Reconnect, tap Reconnect Dropbox and sign in again; nothing is lost."], ["Back up and restore", "Settings → Backup & sync → Export saves a file you can keep anywhere; Import brings it back (it merges, and the newest change to each show wins). Turn on automatic backups or Dropbox so you never lose your lists. Each person backs up their own data."], ["Use it on iPhone or a computer", "Open animaine.github.io/dub-tracker-web in Safari (iPhone) or any browser. On iPhone tap Share (□↑) → Add to Home Screen to get an app icon. Link the same Dropbox to see the same lists everywhere."], ["Add a TMDB key (optional)", "For exact US streaming availability: make a free account at themoviedb.org → Settings → API → request a key, then paste it in Settings → Region. Without a key the app uses its built-in US filter."], ["Alerts", "Android app: Settings → Notifications chooses alerts for episodes of shows you watch, favorites, new seasons, availability and dub news. Website: Settings → Alerts shows a browser notification for new dub episodes of your shows while the site (or Home Screen app) is open."], ["New dub alerts for Plan to watch", "When a show on your Plan to watch list gets an English dub announced, or a new season of one of your shows gets a dub, it appears in a banner on Home and under For you → New English dubs for you. The list of new dubs is rebuilt every 6 hours from the public dub catalog. Android: you also get a notification (Settings → Notifications → New dubs for Plan to watch). Website: a browser notification while the site is open, if Alerts are on."], ["For you: Because you liked…", "Menu → For you lists English-dubbed shows recommended by AniList's community for your favorites and finished shows, ranked by how many of your favorites point to them, your top genres and your favorite voice actors. Tap + to add one to Plan to watch. Only shows with an English dub are suggested."], ["Stats and your year in review", "Menu → Stats: hours watched (episodes watched × each show's episode length, 24 minutes when unknown), your top genres, the voice actors you've heard most, and this year in review (episodes per month, most-watched shows, shows finished). Episode dates are recorded from v7.5 on, so the year in review fills in as you go."], ["Filler guide", "For big shows (Naruto, Naruto Shippuden, Bleach, One Piece, Fairy Tail, Dragon Ball, Boruto, Black Clover, Inuyasha, Hunter x Hunter and more) each episode is marked Canon, Mixed or Filler, and story arcs that are mostly filler are labeled. The guide comes from animefillerlist.com, saved with the app when it's built (never looked up while you use it)."], ["Family view", "Menu → Family. It's off until you turn it on. Turn on sharing (needs Dropbox) and Dub Tracker keeps a read-only copy of your lists, titles only, in your Dropbox app folder as DubTracker-family.json. In Dropbox, share that file → Copy link and send it to family. To see theirs, paste the link they send you under Family members' lists. Turn sharing off any time; delete the file or its link in Dropbox to remove it."], ["Leaving soon", "Under For you → Leaving soon. There's no free, reliable list of anime leaving US streaming services (TMDB has no leaving dates and JustWatch has no public API), so Dub Tracker doesn't guess. If you have a Watchmode API key you can add it there (website) to check Watchmode's reported departures against your shows; the free key only covers the next 10 departures across all services. Links go to each service's own leaving-soon page."], ["Quick add", "Tap + at the top of Home. Paste a show's name or an AniList / MyAnimeList link and pick the match; + adds it to Plan to watch. Or pick a screenshot: its text is read on your device and searched. Android: you can also share text, a link or a screenshot from any app to Dub Tracker."], ["Offline", "Everything you've opened is kept on your device: your lists, the dub schedule, show pages, episode titles and casts. With no connection an Offline badge shows at the top and Dub Tracker shows what it has. Settings → Offline → Download my shows saves every show in your lists ahead of time."], ["Home-screen widget (Android)", "Long-press your home screen → Widgets → Dub Tracker. The widget lists today's English dub episodes for the shows you watch or starred, with the time and service; tap it to open the app. It refreshes in the background with the dub check."], ["Who's that voice? (episodes)", "Tap ⓘ on an episode, then tap a voice in its cast to see where else you've heard that actor: shows you've watched first, then everything else they've voiced. Tap a show to open it."]];
 let bk = ls.get('dt.backup', { last: 0, every: 7, prompt: 0 });
 const saveBk = () => ls.set('dt.backup', bk);
 function downloadBackup() {
@@ -1196,12 +1325,14 @@ function pageSettings() {
     <div class="panel"><h3>Region</h3><label class="row" style="cursor:pointer;padding:4px 0"><input type="checkbox" id="us" ${usOnly() ? 'checked' : ''}><span class="grow">US services only (hide services that aren't available in the US)</span></label>
       <div class="sub" style="margin-top:8px">TMDB key (optional) — shows exact US streaming availability on show pages. Free at themoviedb.org → Settings → API. Saved only in this browser.</div>
       <div style="display:flex;gap:8px;margin-top:6px"><input id="tmdbk" type="text" autocomplete="off" spellcheck="false" placeholder="Paste your TMDB API key" value="${esc(ls.get('dt.tmdbKey', ''))}"><button id="tmdbs">Save</button></div></div>
-    <div class="panel"><h3>Alerts</h3><div class="sub">Get a notification when a new English dub episode is out for a show you're watching or starred. Works while this site (or the Home Screen app) is open or in the background tab; browsers can't alert a closed website without a server. On iPhone, add the site to your Home Screen first (iOS 16.4+).</div>
+    <div class="panel"><h3>Alerts</h3><div class="sub">Get a notification when a new English dub episode is out for a show you're watching or starred, and when a Plan to watch show (or a new season of one of your shows) gets an English dub. Works while this site (or the Home Screen app) is open or in the background tab; browsers can't alert a closed website without a server. On iPhone, add the site to your Home Screen first (iOS 16.4+).</div>
       <label class="row" style="cursor:pointer;padding:6px 0"><input type="checkbox" id="alerts" ${alertCfg.on && notif === 'granted' ? 'checked' : ''} ${notif === 'unsupported' ? 'disabled' : ''}><span class="grow">New dub episode alerts${notif === 'denied' ? ' (blocked in browser settings)' : notif === 'unsupported' ? ' (not supported here)' : ''}</span></label></div>
+    <div class="panel"><h3>Offline</h3><div class="sub">Shows, casts, episode titles and the schedule you've opened stay on this device and show up with no connection (an Offline badge appears at the top). Save every show in your lists now:</div><div style="margin-top:8px"><button id="offdl">${mi('download', 18)} Download my shows for offline</button>${ls.get('dt.offlineAt', 0) ? `<span class="sub"> · last ${fmtWhen(ls.get('dt.offlineAt', 0))}</span>` : ''}</div></div>
     <div class="panel"><h3>Help</h3><div class="sub">How to add shows, track episodes, use voice actors, back up, and more.</div><div style="margin-top:8px"><a class="chip" href="#/help">Open Help</a></div></div>
     ${ios ? `<div class="panel"><h3>Add to Home Screen</h3><div class="sub">In Safari, tap Share (□↑) → Add to Home Screen to use Dub Tracker like an app.</div></div>` : ''}
-    <div class="panel"><h3>About</h3><div class="sub">Dub Tracker web 7.4. Show data, covers, casts and voice actors from AniList; dub schedule from english-dubbed.com and the dub catalog from MyDubList (refreshed every 6 hours); episode details from Jikan; episode names from AniList (Crunchyroll), MyAnimeList via Jikan, Kitsu and TVmaze (CC BY-SA), with a copy prebuilt every 6 hours. No server: everything runs in your browser and your own Dropbox.</div></div>`);
+    <div class="panel"><h3>About</h3><div class="sub">Dub Tracker web 7.5. Show data, covers, casts and voice actors from AniList; dub schedule from english-dubbed.com and the dub catalog from MyDubList (refreshed every 6 hours); episode details from Jikan; episode names from AniList (Crunchyroll), MyAnimeList via Jikan, Kitsu and TVmaze (CC BY-SA), with a copy prebuilt every 6 hours. No server: everything runs in your browser and your own Dropbox.</div></div>`);
   view.querySelectorAll('[data-p]').forEach(x => x.onclick = () => toggleProvider(x.dataset.p));
+  $('#offdl').onclick = e => { const b = e.currentTarget; b.disabled = true; needExtra().then(X => X.downloadOffline(b)).catch(err => toast(err.message)).finally(() => b.disabled = false); };
   $('#us').onchange = e => { ls.set('dt.usOnly', e.target.checked); schedMemoKey = ''; toast('Saved'); };
   $('#tmdbs').onclick = () => { ls.set('dt.tmdbKey', $('#tmdbk').value.trim()); for (const k in tmdbCache) delete tmdbCache[k]; ls.set('dt.tmdb', {}); toast($('#tmdbk').value.trim() ? 'TMDB key saved' : 'TMDB key removed'); };
   $('#alerts').onchange = async e => {
