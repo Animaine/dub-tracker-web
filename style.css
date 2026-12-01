@@ -119,3 +119,11 @@ a.svcb:hover { filter: brightness(1.15); }
 .pick { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px 3px 3px; border-radius: 18px; background: var(--card); cursor: pointer; font-size: 13px; }
 .pick img { width: 28px; height: 28px; border-radius: 50%; object-fit: cover; background: #2a2b31; } .pick.on { background: rgba(244,117,33,.32); font-weight: 700; }
 .addt { cursor: pointer; font-size: 18px; color: var(--dim); padding: 0 6px; } .addt.on { color: var(--accent); }
+
+/* 7.3: real logos in the badge tile (same size/shape as the initials fallback) */
+img.lg { width: 16px; height: 16px; border-radius: 5px; object-fit: cover; flex: none; background: #2a2b31; }
+.svcb.lgx img.lg { width: 24px; height: 24px; border-radius: 7px; }
+
+.skel { border-radius: 12px; background: linear-gradient(90deg, #17181c 25%, #1f2026 50%, #17181c 75%); background-size: 200% 100%; animation: skel 1.4s ease-in-out infinite; }
+@keyframes skel { 0% { background-position: 100% 0; } 100% { background-position: -100% 0; } }
+@media (prefers-reduced-motion: reduce) { .skel { animation: none; } }
