@@ -18,26 +18,30 @@
 </head>
 <body>
 <header id="top">
-  <button id="menuBtn" aria-label="Menu">☰</button>
-  <button id="backBtn" aria-label="Back" title="Back" hidden>‹ Back</button>
+  <button id="menuBtn" class="ib" aria-label="Open menu" title="Menu"><svg class="mi" width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 18h18v-2H3v2zm0-5h18v-2H3v2zm0-7v2h18V6H3z"/></svg></button>
+  <button id="backBtn" class="ib" aria-label="Back" title="Back" hidden><svg class="mi" width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"/></svg></button>
   <h1 id="title">Dub Tracker</h1>
   <span id="syncDot" title="Sync status"></span>
+  <button id="refreshBtn" class="ib" aria-label="Refresh" title="Refresh" hidden><svg class="mi" width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M17.65 6.35A7.958 7.958 0 0 0 12 4c-4.42 0-7.99 3.58-7.99 8s3.57 8 7.99 8c3.73 0 6.84-2.55 7.73-6h-2.08A5.99 5.99 0 0 1 12 18c-3.31 0-6-2.69-6-6s2.69-6 6-6c1.66 0 3.14.69 4.22 1.78L13 11h7V4l-2.35 2.35z"/></svg></button>
+  <button id="infoBtn" class="ib" aria-label="About this page" title="About this page"><svg class="mi mid" width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M11 7h2v2h-2zm0 4h2v6h-2zm1-9C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z"/></svg></button>
 </header>
 <nav id="drawer" hidden>
   <div class="brand">Dub Tracker<small>English dubs, tracked</small></div>
-  <a href="#/home" data-grp="home"><span class="ic">🏠</span><span><b>Home</b><small>My shows &amp; what's next</small></span></a>
-  <a href="#/schedule" data-grp="schedule"><span class="ic">🗓️</span><span><b>Schedule</b><small>Dub episodes · list &amp; calendar</small></span></a>
-  <a href="#/library" data-grp="discover"><span class="ic">🔎</span><span><b>Discover</b><small>Find shows, voice actors, characters</small></span></a>
-  <a href="#/settings" data-grp="settings"><span class="ic">⚙️</span><span><b>Settings</b><small>Services, alerts, backup &amp; sync</small></span></a>
-  <a href="#/help" data-grp="help"><span class="ic">❓</span><span><b>Help</b><small>How to use Dub Tracker</small></span></a>
+  <a href="#/home" data-grp="home"><svg class="mi" width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z"/></svg><span><b>Home</b><small>My shows &amp; what's next</small></span></a>
+  <a href="#/schedule" data-grp="schedule"><svg class="mi" width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M19 4h-1V2h-2v2H8V2H6v2H5c-1.11 0-1.99.9-1.99 2L3 20a2 2 0 0 0 2 2h14c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 16H5V10h14v10zM9 14H7v-2h2v2zm4 0h-2v-2h2v2zm4 0h-2v-2h2v2zm-8 4H7v-2h2v2zm4 0h-2v-2h2v2zm4 0h-2v-2h2v2z"/></svg><span><b>Schedule</b><small>Dub episodes · list &amp; calendar</small></span></a>
+  <a href="#/library" data-grp="discover"><svg class="mi" width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M15.5 14h-.79l-.28-.27A6.471 6.471 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z"/></svg><span><b>Discover</b><small>Find shows, voice actors, characters</small></span></a>
+  <a href="#/settings" data-grp="settings"><svg class="mi" width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.488.488 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.484.484 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z"/></svg><span><b>Settings</b><small>Services, alerts, backup</small></span></a>
+  <a href="#/help" data-grp="help"><svg class="mi" width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M11 18h2v-2h-2v2zm1-16C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8zm0-14c-2.21 0-4 1.79-4 4h2c0-1.1.9-2 2-2s2 .9 2 2c0 2-3 1.75-3 5h2c0-2.25 3-2.5 3-5 0-2.21-1.79-4-4-4z"/></svg><span><b>Help</b><small>How to use Dub Tracker</small></span></a>
 </nav>
 <div id="scrim" hidden></div>
 <div id="seg"></div>
 <main id="view"></main>
 <div id="toast" hidden></div>
 <div id="dlg" hidden></div>
+<script src="icons.js"></script>
 <script src="merge.js"></script>
 <script src="data/arcs.js"></script>
+<script src="data/ept-ids.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
