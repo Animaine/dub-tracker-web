@@ -165,3 +165,12 @@ img.lg { width: 16px; height: 16px; border-radius: 5px; object-fit: cover; flex:
 .bar { flex: 1; height: 10px; background: var(--s1); border-radius: 5px; overflow: hidden; } .bar i { display: block; height: 100%; background: var(--accent); border-radius: 5px; }
 .months { display: flex; align-items: flex-end; gap: 6px; padding: 8px 14px; height: 84px; } .months div { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; }
 .months i { display: block; width: 100%; min-height: 2px; background: var(--accent); border-radius: 4px 4px 0 0; } .months span { font-size: 10px; color: var(--dim); margin-top: 2px; }
+
+/* v7.6: aired-only progress + inset upcoming divider */
+.prog.empty { background: #2c2c34; }
+.prog.thin { height: 3px; margin-top: 5px; }
+.prog.show { height: 6px; margin-top: 0; }
+.ep-up { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; margin: 8px 16px 6px; pointer-events: none; }
+.ep-up i { flex: 1; height: 1px; background: #3e3e4a; border-radius: 1px; }
+.ep-up span { font-size: 11px; color: #8a8aa0; font-weight: 500; white-space: nowrap; }
+.ep.soon { opacity: .55; }
