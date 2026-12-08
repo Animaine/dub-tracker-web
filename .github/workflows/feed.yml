@@ -11,7 +11,7 @@ concurrency:
 jobs:
   feed:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -30,9 +30,25 @@ jobs:
         env:
           EPT_BUDGET_S: '900'
           EPT_POPULAR: '300'
+      - name: Voice-actor and studio indexes (data/va.json, data/studio.json; resumes from tools/cache)
+        run: python tools/build_va.py || echo 'va step failed; keeping the previous files'
+        env:
+          VA_BUDGET_S: '600'
+          N_STAFF: '700'
+          VA_REFRESH: '15'
+      - name: Scores and tags (data/meta.json; hidden gems, mood picker)
+        run: python tools/build_meta.py || echo 'meta step failed; keeping the previous file'
+        env:
+          META_BUDGET_S: '240'
+      - name: Dub announcement radar (data/radar.json)
+        run: python tools/build_radar.py || echo 'radar step failed; keeping the previous file'
+      - name: Subscribable calendar (data/dubs.ics)
+        run: python tools/build_ics.py || echo 'ics step failed'
+      - name: US conventions (data/cons.json; once a day)
+        run: if [ "$(date -u +%H)" -lt 6 ] || [ ! -f data/cons.json ]; then python tools/build_cons.py || echo 'cons step failed; keeping the previous file'; fi
       - name: Commit data if changed
         run: |
           git config user.name "dub-tracker-bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data
+          git add data tools/cache
           if git diff --cached --quiet; then echo "no changes"; else git commit -m "data: refresh dub schedule/catalog" && git pull --rebase && git push; fi
