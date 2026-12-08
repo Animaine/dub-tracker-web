@@ -242,7 +242,7 @@ $('#drawer').addEventListener('click', e => { if (e.target.closest('a')) openDra
 // v7.2 navigation: 5 places (Home, Schedule, Discover, Settings, Help); Schedule and Discover have view switchers.
 // Back (header ‹ or the browser's back) returns to the exact list, filters and scroll position you left.
 const GROUP = { history: 'stats', collections: 'stats', season: 'discover', foryou: 'foryou', stats: 'stats', family: 'family', home: 'home', schedule: 'schedule', calendar: 'schedule', library: 'discover', shows: 'discover', va: 'discover', search: 'discover', settings: 'settings', backup: 'settings', help: 'help' };
-const SEGS = { schedule: [['schedule', 'view_list', 'List'], ['calendar', 'calendar_month', 'Calendar']], discover: [['library', 'video_library', 'All shows'], ['shows', 'tv', 'Airing now'], ['season', 'event', 'Season'], ['va', 'record_voice_over', 'Voice actors']], stats: [['stats', 'bar_chart', 'Stats'], ['history', 'history', 'History'], ['collections', 'folder', 'Collections']] };
+const SEGS = { schedule: [['schedule', 'view_list', 'List'], ['calendar', 'calendar_month', 'Calendar']], discover: [['library', 'video_library', 'All shows'], ['shows', 'tv', 'Airing now'], ['va', 'record_voice_over', 'Voice actors'], ['season', 'event', 'Season']], stats: [['stats', 'bar_chart', 'Stats'], ['history', 'history', 'History'], ['collections', 'folder', 'Collections']] };
 const ROOTS = new Set(['history', 'collections', 'season', 'foryou', 'stats', 'family', 'home', 'schedule', 'calendar', 'library', 'shows', 'va', 'settings', 'help']);
 const curHash = () => location.hash || '#/home';
 let navStack = (() => { try { return JSON.parse(sessionStorage.getItem('dt.nav') || '[]'); } catch { return []; } })();
