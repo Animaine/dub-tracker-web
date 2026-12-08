@@ -8,6 +8,8 @@
     for (const e of watched || []) { const i = e.lastIndexOf('#'); const k = i < 0 ? e : e.slice(0, i); (m[k] = m[k] || []).push(e); }
     return m;
   }
+  // v7.7: ratings, notes, rewatches, reactions, collections: one record per key, newest edit wins (deletes are tombstones)
+  function mergeRecs(a, b) { a = a || {}; b = b || {}; const out = {}; for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) { const x = a[k], y = b[k]; out[k] = !x ? y : !y ? x : ((y.at || 0) > (x.at || 0) ? y : x); } return out; }
   function merge(local, remote) {
     local = local || {}; remote = remote || {};
     const lLib = local.library || {}, rLib = remote.library || {};
@@ -41,9 +43,10 @@
       settingsAt: Math.max(local.settingsAt || 0, remote.settingsAt || 0),
       dubSchedule: remote.dubSchedule || local.dubSchedule || null,
       followed: remote.followed || [], followedTitles: remote.followedTitles || {}, notified: remote.notified || [],
+      x77: mergeRecs(local.x77, remote.x77),
       savedAt: Date.now()
     });
   }
-  const api = { merge, showTime };
+  const api = { merge, showTime, mergeRecs };
   if (typeof module !== 'undefined') module.exports = api; else root.SyncMerge = api;
 })(this);

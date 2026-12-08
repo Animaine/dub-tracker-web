@@ -44,13 +44,14 @@
       ${topG.map(([n, v]) => `<div class="strow"><span class="nm">${esc(n)}</span>${bar(v, gMax)}</div>`).join('') || '<div class="hint">Mark some episodes watched or favorite a few shows.</div>'}
       <div class="section-h" style="cursor:default"><h2>Most-watched voice actors</h2></div>
       ${topVA.map(v => `<div class="row" data-go="#/actor/${v.id}"><img class="avatar" loading="lazy" src="${esc(v.img || '')}" alt=""><div class="grow"><div class="t">${esc(v.name)}</div><div class="sub">${v.shows.size} of your shows · ~${v.eps} episodes heard</div></div></div>`).join('') || '<div class="hint">Loading casts for your shows…</div>'}
-      <div class="section-h" style="cursor:default"><h2>${yr} in review</h2></div>
+      <div class="section-h" style="cursor:default"><h2>${yr} in review</h2><span class="sp"></span><button class="ghost" id="ycard">${mi('image', 18)} Year card</button></div>
       <div class="stgrid"><div class="stat"><b>${yEps.length}</b><span>episodes logged</span></div><div class="stat"><b>${hours(yMins)}</b><span>hours</span></div>
         <div class="stat"><b>${finishedY.length}</b><span>finished</span></div><div class="stat"><b>${addedY.length}</b><span>shows added</span></div></div>
       <div class="months">${months.map((v, i) => `<div title="${v} episodes"><i style="height:${Math.round(60 * v / mMax)}px"></i><span>${'JFMAMJJASOND'[i]}</span></div>`).join('')}</div>
       ${topShowY.length ? `<div class="sub" style="padding:4px 14px">Most watched this year</div>` + topShowY.map(([k, n]) => { const v = data.library[k] || {}; return `<div class="row" data-go="${showLink(k, v.malId)}">${img(coverFor(v.malId))}<div class="grow"><div class="t ell">${esc(v.title || k)}</div><div class="sub">${n} episodes</div></div></div>`; }).join('') : ''}
       ${finishedY.length ? `<div class="sub" style="padding:4px 14px">Finished in ${yr}: ${finishedY.map(r => esc(r.title)).join(' · ')}</div>` : ''}
       <div class="hint" style="font-size:11px">Episode dates are recorded on this device from v7.5 on, so the year in review fills in as you watch. Earlier episodes count toward the totals above.</div>`);
+    const yc = document.getElementById('ycard'); if (yc) yc.onclick = () => needV77().then(V => V.yearCard()).catch(err => toast(err.message));
     bindClicks(view);
   };
 
@@ -140,8 +141,9 @@
     if (!r.ok) await dbxFail('family upload', r);
     ls.set('dt.famAt', Date.now());
   };
-  const rawLink = u => { try { const x = new URL(u.trim()); if (/(^|\.)dropbox\.com$/.test(x.hostname)) { x.hostname = 'dl.dropboxusercontent.com'; x.searchParams.delete('dl'); } return x.toString(); } catch { return null; } };
+  const rawLink = u => { try { const x = new URL(u.trim()); if (x.protocol !== 'https:') return null; if (/(^|\.)dropbox\.com$/.test(x.hostname)) { x.hostname = 'dl.dropboxusercontent.com'; x.searchParams.delete('dl'); } return x.toString(); } catch { return null; } };
   async function loadFam(u) { try { const r = await fetch(rawLink(u), { cache: 'no-cache' }); if (!r.ok) throw new Error('HTTP ' + r.status); const j = await r.json(); if (j.kind !== 'dubtracker-family') throw new Error("that link isn't a Dub Tracker family file"); fam.loaded[u] = j; delete fam.err[u]; } catch (e) { fam.err[u] = e.message; } render(); }
+  X.fetchFamily = async u => { const l = rawLink(u); if (!l || !l.startsWith('https://')) throw new Error('bad link'); const r = await fetch(l, { cache: 'no-cache' }); if (!r.ok) throw new Error('HTTP ' + r.status); const j = await r.json(); if (j.kind !== 'dubtracker-family') throw new Error('not a family file'); return j; };
   X.family = function () {
     setTitle('Family'); const links = ls.get('dt.famLinks', []), on = ls.get('dt.famOn', false), at = ls.get('dt.famAt', 0);
     for (const u of links) if (!fam.loaded[u] && !fam.err[u] && !fam['p' + u]) { fam['p' + u] = 1; loadFam(u); }
