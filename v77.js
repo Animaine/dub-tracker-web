@@ -196,8 +196,8 @@
     const d = $('#dlg');
     if (!plan.length) { toast('Your Plan to watch list is empty'); return; }
     const spin = () => { const e = plan[Math.floor(Math.random() * plan.length)], c = catalogData && catalogData.byMal[e.malId];
-      d.innerHTML = `<div class="dlg-in" style="text-align:center"><div class="sub">${mi('shuffle', 16)} Tonight, watch…</div><div style="display:flex;justify-content:center;margin:10px 0">${img(coverFor(e.malId, c && c.c), 'poster big')}</div><h3 style="margin:4px 0">${esc(e.title || titleOf(e.media))}</h3><div class="sub">${esc([c && c.e ? c.e + ' episodes' : '', c && (c.g || []).slice(0, 3).join(', ')].filter(Boolean).join(' · '))}</div>
-        <div style="display:flex;gap:8px;justify-content:center;margin-top:12px"><button id="rpa">${mi('shuffle', 18)} Again</button><button class="primary" id="rpg">Open</button><button class="ghost" id="rpc">Close</button></div></div>`; d.hidden = false;
+      d.innerHTML = `<div class="dlg-in" style="text-align:center"><div class="sub tonight-h">${mi('tonight', 18)} Tonight, watch…</div><div style="display:flex;justify-content:center;margin:10px 0">${img(coverFor(e.malId, c && c.c), 'poster big', 120)}</div><h3 style="margin:4px 0">${esc(e.title || titleOf(e.media))}</h3><div class="sub">${esc([c && c.e ? c.e + ' episodes' : '', c && (c.g || []).slice(0, 3).join(', ')].filter(Boolean).join(' · '))}</div>
+        <div style="display:flex;gap:8px;justify-content:center;margin-top:12px"><button id="rpa">${mi('replay', 18)} Again</button><button class="primary" id="rpg">Open</button><button class="ghost" id="rpc">Close</button></div></div>`; d.hidden = false;
       $('#rpa').onclick = spin; $('#rpc').onclick = () => d.hidden = true; $('#rpg').onclick = () => { d.hidden = true; location.hash = showLink(e.key, e.malId); }; };
     spin();
   };

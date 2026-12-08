@@ -219,3 +219,9 @@ svg.g79 { width: min(100%, 420px); height: auto; }
 .g79n { cursor: pointer; }
 .g79n:focus { outline: none; } .g79n:focus circle { stroke: #fff; stroke-width: 3; }
 #view { transition: background .6s; }
+
+/* v7.9.1: "Tonight" (random pick) button with a TV-with-play icon and a text label */
+button.ib.sm.tonight-btn { width: auto; padding: 0 12px 0 9px; gap: 5px; border-radius: 20px; background: rgba(244,117,33,.16); color: var(--accent); font-size: 13px; font-weight: 700; }
+button.ib.sm.tonight-btn svg.mi { color: var(--accent); }
+.tonight-h { display: inline-flex; align-items: center; gap: 6px; }
+.tonight-h svg.mi { color: var(--accent); }
