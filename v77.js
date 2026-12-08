@@ -127,7 +127,7 @@
   let castChecked = {};
   V.showPanel = function (malId, key, title, m, count, pAir) {
     const li = data.library[key] || {}, rw = getR('rw:' + key), rt = getR('rt:' + key) || {};
-    const left = [...pAir.out].filter(n => !watchedSet.has(key + '#' + n)).length;
+    const left = [...pAir.out].filter(n => !watchedSet.has(key + '#' + n) && !(feat('skipfill') && skippable(malId, n))).length;   // v7.9: skip filler & recaps
     const pace = ls.get('dt.pace', 3), days = Math.ceil(left / Math.max(1, pace)), done = new Date(Date.now() + Math.max(0, days - 1) * 86400000);
     const dq = DUBQ[malId], cc = (CASTCH[malId] || []).concat(castDiffs(malId, m));
     const stars = [1, 2, 3, 4, 5].map(i => `<button class="star ${rt.r >= i ? 'on' : ''}" data-v7star="${i}" aria-label="${i} stars">${mi(rt.r >= i ? 'star' : 'star_border', 22)}</button>`).join('');
