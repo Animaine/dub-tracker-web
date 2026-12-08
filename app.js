@@ -6,6 +6,7 @@ const REDIRECT = location.origin + location.pathname.replace(/index\.html$/, '')
 const ST = { WATCHING: 'watching', PLAN: 'plan', WATCHED: 'watched', NOT_FOR_ME: 'notforme' };
 const ST_LABEL = { watching: 'Currently watching', plan: 'Plan to watch', watched: 'Watched', notforme: 'Not for me' };
 const SECTION_NAMES = { today: "Today's episodes", watching: 'Currently watching', maylike: 'What you may like', favorites: 'Favorites', plan: 'Plan to watch', previous: 'Previously aired', watched: 'Watched', notforme: 'Not for me' };
+let mayWait = 0;
 const DEFAULT_ORDER = ['today', 'watching', 'maylike', 'favorites', 'plan', 'previous', 'watched', 'notforme'];
 const SERVICES = ['Crunchyroll', 'Netflix', 'Hulu', 'Prime Video', 'HIDIVE', 'Disney+', 'Max', 'Hoopla', 'Tubi TV', 'Crackle', 'YouTube', 'Retrocrush', 'Apple TV', 'Peacock', 'Paramount+'];
 
@@ -494,7 +495,7 @@ function pageHome() {
   const secs = {
     today: () => sched.filter(s => s.air >= today0.getTime() && s.air < today1 && (!data.library[s.showKey] || data.library[s.showKey].status !== ST.NOT_FOR_ME)),
     watching: () => all.filter(e => e.status === ST.WATCHING),
-    maylike: () => { if (!window.V77) { needV77().then(render, () => {}); return []; } return V77.mayLike().map(c => ({ malId: c.m, c })); },
+    maylike: () => { if (!all.length) return []; if (!window.V77) { if (!mayWait) mayWait = setTimeout(() => needV77().then(render, () => {}), 1200); return []; } return V77.mayLike().map(c => ({ malId: c.m, c })); },   // v7.7: deferred past first paint; nothing to base picks on → no catalog download
     favorites: () => all.filter(e => e.fav && e.status !== ST.NOT_FOR_ME),
     plan: () => all.filter(e => e.status === ST.PLAN),
     previous: () => Object.values(sched.filter(s => s.air <= now && tracked(s.showKey)).reduce((m, s) => { if (!m[s.showKey] || m[s.showKey].air < s.air) m[s.showKey] = s; return m; }, {})),
@@ -530,7 +531,7 @@ function pageHome() {
     h += `<div class="section-h" data-toggle="${id}"><span class="chev">${mi(collapsed ? 'chevron_right' : 'expand_more', 22)}</span><h2>${SECTION_NAMES[id]}</h2><span class="sub">${n}${L.onMine.includes(id) ? ' · on my services' : ''}</span><span class="sp"></span>
       ${id === 'maylike' ? '' : `<button class="ib sm smenu" data-smenu="${id}" aria-label="Sort and filter" title="Sort and filter">${mi('sort', 20)}</button>`}</div>`;
     if (collapsed) continue;
-    if (id === 'maylike') { h += window.V77 ? V77.mayHtml(items.map(e => e.c)) : '<div class="hint">Loading…</div>'; continue; }
+    if (id === 'maylike') { h += window.V77 ? V77.mayHtml(items.map(e => e.c)) : `<div class="hint">${all.length ? 'Loading…' : 'Add or rate a few shows and picks appear here.'}</div>`; continue; }
     if (!items.length) { h += `<div class="hint">${id === 'today' ? 'No dub episodes for your shows today.' + (feedData ? '' : ' (Loading the dub schedule…)') : 'Nothing here yet.'}</div>`; continue; }
     if (id === 'today' || id === 'previous') {
       h += items.map(s => `<div class="row" data-go="${showLink(s.showKey, s.malId)}">${img(coverFor(s.malId, s.img))}<div class="grow"><div class="t ell">${data.library[s.showKey] && data.library[s.showKey].fav ? '<span class="fv">' + mi('star', 14) + '</span> ' : ''}${esc(s.title)}</div><div class="sub">${s.ep ? 'Episode ' + s.ep + ' · ' : ''}${fmtWhen(s.air)}${s.service ? ' · ' + esc(s.service) : ''}</div></div></div>`).join('');
