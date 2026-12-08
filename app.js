@@ -414,6 +414,31 @@ function progHtml(p, cls) { const b = progBar(p, cls); return b ? b + '<div clas
 
 const homeGenre = { genre: sessionStorage.getItem('dt.homeGenre') || '' };
 const BOOT = Date.now();
+// ---------------- v7.8: one entry per show (seasons inside the show page) ----------------
+// data/franchise.json is precomputed by tools/build_franchise.py (AniList sequel/prequel chains + title fallback), so
+// grouping costs nothing at run time. Each season keeps its own key, status and progress; lists just show one row per show.
+let fran = null; const franRoot = {}, franExtra = {};
+const franP = fetch('data/franchise.json').then(r => r.ok ? r.json() : null).catch(() => null).then(j => {
+  fran = j && j.g ? j : { g: {}, n: {}, x: {} };
+  for (const [r, ms] of Object.entries(fran.g)) for (const m of ms) franRoot[m] = +r;
+  for (const [r, xs] of Object.entries(fran.x || {})) for (const m of xs) franExtra[m] = +r;
+  if (Object.keys(fran.g).length) render();
+});
+const rootOf = m => (m && franRoot[m]) || m;
+const seasonsOf = m => (fran && m && fran.g[franRoot[m]]) || (m ? [m] : []);
+const showName = m => (fran && m && franRoot[m] && fran.n[franRoot[m]]) || null;
+const seasonNo = m => { const s = seasonsOf(m); return s.length > 1 ? s.indexOf(m) + 1 : 0; };
+const ST_RANK = { watching: 0, plan: 1, watched: 2, notforme: 3 };
+/** Library entries collapsed to one per show: status Watching > Plan > Watched > Not for me (latest season wins a tie), fav if any season is. */
+function showLevel(entries) {
+  const by = new Map(), out = [];
+  for (const e of entries) { const r = e.malId ? rootOf(e.malId) : e.key; const g = by.get(r); if (!g) { by.set(r, [e]); out.push(r); } else g.push(e); }
+  return out.map(r => { const es = by.get(r); if (es.length === 1) return es[0];
+    const rank = e => (e.status in ST_RANK ? ST_RANK[e.status] : 9) * 1e4 - seasonsOf(e.malId).indexOf(e.malId);
+    const rep = es.slice().sort((a, b) => rank(a) - rank(b))[0];
+    return Object.assign({}, rep, { fav: es.some(e => e.fav), group: es, status: rep.status || es.find(e => e.status) && es.find(e => e.status).status }); });
+}
+const seasonTag = m => { const n = seasonNo(m); return n ? `<span class="tag">S${n}</span> ` : ''; };
 // ---------------- v7.5 Home: rearrange mode, Watch next, new-dub alerts ----------------
 let homeEdit = false;
 function homeEditView() {
@@ -484,7 +509,7 @@ function pageHome() {
   if (homeEdit) return homeEditView();
   // v7.3: on a cold start, hold Home for up to 0.8 s while the dub schedule loads, so sections don't jump down as it arrives
   if (!feedData && Date.now() - BOOT < 800) { loadFeed(); setView('<div data-key="skel-home"><div class="skel" style="height:22px;margin:0 14px 6px"></div><div class="skel" style="height:150px;margin:12px"></div><div class="skel" style="height:110px;margin:12px"></div><div class="skel" style="height:110px;margin:12px"></div></div>'); setTimeout(render, 820 - (Date.now() - BOOT)); return; }
-  const all = libEntries();
+  const all = libEntries(), shows = showLevel(all);   // v7.8: one row per show; its seasons are on the show page
   ensureMedia(all.map(e => e.malId).filter(Boolean));
   const L = layout(), mine = new Set(data.myProviders || []);
   loadFeed(); const now = Date.now(), sched = allSched();
@@ -494,13 +519,13 @@ function pageHome() {
   const svcOk = (id, e) => !L.onMine.includes(id) || !mine.size || sched.some(s => s.showKey === e.key && s.service && mine.has(s.service));
   const secs = {
     today: () => sched.filter(s => s.air >= today0.getTime() && s.air < today1 && (!data.library[s.showKey] || data.library[s.showKey].status !== ST.NOT_FOR_ME)),
-    watching: () => all.filter(e => e.status === ST.WATCHING),
+    watching: () => shows.filter(e => e.status === ST.WATCHING),
     maylike: () => { if (!all.length) return []; if (!window.V77) { if (!mayWait) mayWait = setTimeout(() => needV77().then(render, () => {}), 1200); return []; } return V77.mayLike().map(c => ({ malId: c.m, c })); },   // v7.7: deferred past first paint; nothing to base picks on → no catalog download
-    favorites: () => all.filter(e => e.fav && e.status !== ST.NOT_FOR_ME),
-    plan: () => all.filter(e => e.status === ST.PLAN),
+    favorites: () => shows.filter(e => e.fav && e.status !== ST.NOT_FOR_ME),
+    plan: () => shows.filter(e => e.status === ST.PLAN),
     previous: () => Object.values(sched.filter(s => s.air <= now && tracked(s.showKey)).reduce((m, s) => { if (!m[s.showKey] || m[s.showKey].air < s.air) m[s.showKey] = s; return m; }, {})),
-    watched: () => all.filter(e => e.status === ST.WATCHED),
-    notforme: () => all.filter(e => e.status === ST.NOT_FOR_ME)
+    watched: () => shows.filter(e => e.status === ST.WATCHED),
+    notforme: () => shows.filter(e => e.status === ST.NOT_FOR_ME)
   };
   let h = `<div class="sub" style="padding:2px 8px 2px 14px;display:flex;align-items:center;gap:4px"><span style="flex:1">${new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' })}</span>${genreSelect(homeGenre, 'data-hgenre')}<button class="ib sm" id="rpick" title="Random pick from Plan to watch" aria-label="Random pick">${mi('shuffle', 20)}</button><button class="ib sm" id="qadd" title="Quick add a show (name, link or screenshot)" aria-label="Quick add">${mi('add', 22)}</button><button class="ib sm" id="hedit" title="Rearrange Home (or long-press a section title)" aria-label="Rearrange Home">${mi('edit', 20)}</button></div>`;
   if (feedData && !newDubs) setTimeout(loadNewDubs, 1500);
@@ -527,21 +552,21 @@ function pageHome() {
         : sortList(items, by, asc, { Genre: e => genreKey(e.malId) + '|' + (e.title || titleOf(e.media)).toLowerCase(), 'Next episode': e => (nextFor(e.key) || { air: 9e15 }).air, Availability: e => (sched.some(s => s.showKey === e.key && mine.has(s.service)) ? 0 : 1), Name: e => (e.title || titleOf(e.media)).toLowerCase(), 'Date added': e => e.at });
     }
     if (items && id === 'maylike') items = items.filter(e => genreOk(homeGenre, e.malId));
-    const n = items ? items.length : id === 'maylike' ? '' : all.filter(e => e.status === (id === 'watched' ? ST.WATCHED : ST.NOT_FOR_ME)).length;
+    const n = items ? items.length : id === 'maylike' ? '' : shows.filter(e => e.status === (id === 'watched' ? ST.WATCHED : ST.NOT_FOR_ME)).length;
     h += `<div class="section-h" data-toggle="${id}"><span class="chev">${mi(collapsed ? 'chevron_right' : 'expand_more', 22)}</span><h2>${SECTION_NAMES[id]}</h2><span class="sub">${n}${L.onMine.includes(id) ? ' · on my services' : ''}</span><span class="sp"></span>
       ${id === 'maylike' ? '' : `<button class="ib sm smenu" data-smenu="${id}" aria-label="Sort and filter" title="Sort and filter">${mi('sort', 20)}</button>`}</div>`;
     if (collapsed) continue;
     if (id === 'maylike') { h += window.V77 ? V77.mayHtml(items.map(e => e.c)) : `<div class="hint">${all.length ? 'Loading…' : 'Add or rate a few shows and picks appear here.'}</div>`; continue; }
     if (!items.length) { h += `<div class="hint">${id === 'today' ? 'No dub episodes for your shows today.' + (feedData ? '' : ' (Loading the dub schedule…)') : 'Nothing here yet.'}</div>`; continue; }
     if (id === 'today' || id === 'previous') {
-      h += items.map(s => `<div class="row" data-go="${showLink(s.showKey, s.malId)}">${img(coverFor(s.malId, s.img))}<div class="grow"><div class="t ell">${data.library[s.showKey] && data.library[s.showKey].fav ? '<span class="fv">' + mi('star', 14) + '</span> ' : ''}${esc(s.title)}</div><div class="sub">${s.ep ? 'Episode ' + s.ep + ' · ' : ''}${fmtWhen(s.air)}${s.service ? ' · ' + esc(s.service) : ''}</div></div></div>`).join('');
+      h += items.map(s => `<div class="row" data-go="${showLink(s.showKey, s.malId)}">${img(coverFor(s.malId, s.img))}<div class="grow"><div class="t ell">${data.library[s.showKey] && data.library[s.showKey].fav ? '<span class="fv">' + mi('star', 14) + '</span> ' : ''}${esc(showName(s.malId) || s.title)}</div><div class="sub">${seasonNo(s.malId) ? 'Season ' + seasonNo(s.malId) + ' · ' : ''}${s.ep ? 'Episode ' + s.ep + ' · ' : ''}${fmtWhen(s.air)}${s.service ? ' · ' + esc(s.service) : ''}</div></div></div>`).join('');
     } else if (id === 'watching') {
       h += items.map(e => { const c = epCount(e), p = airOf({ key: e.key, malId: e.malId, media: e.media, count: c, sched }), nx = nextFor(e.key);
-        return `<div class="card" data-go="${showLink(e.key, e.malId)}">${img(e.media && e.media.coverImage.large, 'poster')}<div class="grow"><div class="t">${esc(e.title || titleOf(e.media))}</div>
+        return `<div class="card" data-go="${showLink(e.key, e.malId)}">${img(e.media && e.media.coverImage.large, 'poster')}<div class="grow"><div class="t">${esc(showName(e.malId) || e.title || titleOf(e.media))}</div>${seasonNo(e.malId) ? `<div class="sub">Season ${seasonNo(e.malId)} of ${seasonsOf(e.malId).length}</div>` : ''}
           ${nx ? `<div class="cd">${cdPill(nx.air)}<span class="sub">Ep ${nx.ep || '?'} · ${fmtWhen(nx.air)}${nx.service ? ' · ' + esc(nx.service) : ''}</span></div>` : ''}
           ${progHtml(p)}</div></div>`; }).join('');
     } else {
-      h += items.map(e => `<div class="row" data-go="${showLink(e.key, e.malId)}">${img(e.media && e.media.coverImage.medium)}<div class="grow"><div class="t ell">${e.fav ? '<span class="fv">' + mi('star', 14) + '</span> ' : ''}${esc(e.title || titleOf(e.media))}</div><div class="sub">Added ${fmtDate(e.at)}</div></div></div>`).join('');
+      h += items.map(e => `<div class="row" data-go="${showLink(e.key, e.malId)}">${img(e.media && e.media.coverImage.medium)}<div class="grow"><div class="t ell">${e.fav ? '<span class="fv">' + mi('star', 14) + '</span> ' : ''}${esc(showName(e.malId) || e.title || titleOf(e.media))}</div><div class="sub">${seasonNo(e.malId) ? (e.group ? e.group.length + ' of ' + seasonsOf(e.malId).length + ' seasons in your lists · Season ' + seasonNo(e.malId) : 'Season ' + seasonNo(e.malId)) + ' · ' : ''}Added ${fmtDate(e.at)}</div></div></div>`).join('');
     }
   }
   setView(h); bindClicks(view); bindFirstRun(); if (window.V77) V77.bindPlan(view);
@@ -571,7 +596,7 @@ function pageSearch() {
   setTitle('Discover');
   setView(`<form id="sf" style="padding:6px 12px"><input type="search" id="sq" placeholder="Search anime (AniList)" value="${esc(searchState.q)}" autofocus></form>
     <div class="sub" style="padding:0 14px">${searchState.busy ? 'Searching…' : searchState.results.length ? searchState.results.length + ' results' : 'Type a title and press Enter.'}</div>
-    ${searchState.results.map(m => `<div class="row" data-go="#/show/${m.idMal}?k=${encodeURIComponent(keyForMal(m.idMal))}">${img(m.coverImage.medium)}<div class="grow"><div class="t ell">${esc(titleOf(m))}</div><div class="sub">${[m.format, m.seasonYear, m.episodes ? m.episodes + ' eps' : null].filter(Boolean).join(' · ')}</div></div></div>`).join('')}`);
+    ${searchState.results.filter((m, i, a) => !franRoot[m.idMal] || a.findIndex(x => rootOf(x.idMal) === rootOf(m.idMal)) === i).map(m => `<div class="row" data-go="#/show/${m.idMal}?k=${encodeURIComponent(keyForMal(m.idMal))}">${img(m.coverImage.medium)}<div class="grow"><div class="t ell">${esc(showName(m.idMal) || titleOf(m))}</div><div class="sub">${[seasonsOf(m.idMal).length > 1 ? seasonsOf(m.idMal).length + ' seasons' : '', m.format, m.seasonYear, m.episodes ? m.episodes + ' eps' : null].filter(Boolean).join(' · ')}</div></div></div>`).join('')}`);
   bindClicks(view);
   $('#sf').onsubmit = async e => { e.preventDefault(); searchState.q = $('#sq').value.trim(); if (!searchState.q) return; searchState.busy = true; render();
     try { const d = await anilist(`query($q:String){Page(perPage:30){media(search:$q,type:ANIME,sort:SEARCH_MATCH){${MEDIA_FIELDS}}}}`, { q: searchState.q }); searchState.results = d.Page.media.filter(m => m.idMal); searchState.results.forEach(cacheMedia); persistMedia(); }
@@ -923,7 +948,7 @@ function pageSchedule() {
 }
 function schedRow(e) {
   const out = e.air <= Date.now();
-  return `<div class="row" ${e.malId ? `data-go="${showLink(e.showKey, e.malId)}"` : ''}>${img(coverFor(e.malId, e.img))}<div class="grow"><div class="t ell">${data.library[e.showKey] && data.library[e.showKey].fav ? '<span class="fv">' + mi('star', 14) + '</span> ' : ''}${esc(e.title)}</div><div class="sub">${e.ep ? 'Episode ' + e.ep + ' · ' : ''}${new Date(e.air).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' })}</div><div>${svcChips(e.services)}</div></div><span class="tag ${out ? 'green' : 'pink'}">${out ? 'Dub out' : 'Upcoming'}</span></div>`;
+  return `<div class="row" ${e.malId ? `data-go="${showLink(e.showKey, e.malId)}"` : ''}>${img(coverFor(e.malId, e.img))}<div class="grow"><div class="t ell">${data.library[e.showKey] && data.library[e.showKey].fav ? '<span class="fv">' + mi('star', 14) + '</span> ' : ''}${esc(showName(e.malId) || e.title)}</div><div class="sub">${seasonNo(e.malId) ? 'Season ' + seasonNo(e.malId) + ' · ' : ''}${e.ep ? 'Episode ' + e.ep + ' · ' : ''}${new Date(e.air).toLocaleString(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' })}</div><div>${svcChips(e.services)}</div></div><span class="tag ${out ? 'green' : 'pink'}">${out ? 'Dub out' : 'Upcoming'}</span></div>`;
 }
 function sortChips(opts, S, attr) { return `<div class="chips"><span class="sub">Sort</span>${opts.map(o => `<button class="chip ${S.by === o ? 'on' : ''}" ${attr}="${o}">${o}${S.by === o ? mi(S.asc ? 'arrow_upward' : 'arrow_downward', 14) : ''}</button>`).join('')}</div>`; }
 function bindSortChips(S, attr, ascDefault) { view.querySelectorAll(`[${attr}]`).forEach(b => b.onclick = () => { const v = b.getAttribute(attr); if (S.by === v) S.asc = !S.asc; else { S.by = v; S.asc = ascDefault(v); } render(); }); }
@@ -976,9 +1001,9 @@ function pageShows() {
   setTitle('Discover'); loadFeed();
   if (!feedData) { setView('<div class="hint">Loading…</div>'); return; }
   const S = showsState, now = Date.now(), g = {};
-  for (const e of allSched()) { const k = e.malId || e.title.toLowerCase(); const x = g[k] = g[k] || { key: e.showKey, malId: e.malId, title: e.title, img: e.img, eps: [], services: new Map(), status: 'airing' }; x.eps.push(e); e.services.forEach(s => x.services.set(s.name, s)); }
-  for (const l of (feedData.lineup || [])) { if (l.status === 'released') continue; const k = l.malId || (l.name || l.title).toLowerCase(); if (g[k]) continue;
-    g[k] = { key: l.malId ? keyForMal(l.malId) : 't:' + l.title, malId: l.malId, title: l.name || l.title, img: l.cover || l.img, eps: [], services: new Map(l.services.filter(s => regionOk(s.name)).map(s => [s.name, s])), status: l.status === 'airing' ? 'airing' : 'upcoming', date: l.date }; }
+  for (const e of allSched()) { const k = e.malId ? rootOf(e.malId) : e.title.toLowerCase(); const x = g[k] = g[k] || { key: e.showKey, malId: e.malId, title: showName(e.malId) || e.title, img: e.img, eps: [], services: new Map(), status: 'airing' }; x.eps.push(e); e.services.forEach(s => x.services.set(s.name, s)); }
+  for (const l of (feedData.lineup || [])) { if (l.status === 'released') continue; const k = l.malId ? rootOf(l.malId) : (l.name || l.title).toLowerCase(); if (g[k]) continue;
+    g[k] = { key: l.malId ? keyForMal(l.malId) : 't:' + l.title, malId: l.malId, title: showName(l.malId) || l.name || l.title, img: l.cover || l.img, eps: [], services: new Map(l.services.filter(s => regionOk(s.name)).map(s => [s.name, s])), status: l.status === 'airing' ? 'airing' : 'upcoming', date: l.date }; }
   let list = Object.values(g).map(x => Object.assign(x, { next: x.eps.find(e => e.air > now), last: [...x.eps].reverse().find(e => e.air <= now), svcs: [...x.services.values()].sort((a, b) => SVC_RANK(a.name) - SVC_RANK(b.name)) }));
   const svcs = [...new Set(list.flatMap(x => x.svcs.map(s => s.name)))].sort((a, b) => SVC_RANK(a) - SVC_RANK(b));
   list = list.filter(x => genreOk(S, x.malId) && (S.kind === 'all' || (S.kind === 'mine' ? isMine(x.key) : x.status === S.kind)) && (!S.svc || x.services.has(S.svc)) && (!S.q || x.title.toLowerCase().includes(S.q.toLowerCase())));
@@ -988,7 +1013,7 @@ function pageShows() {
     ${svcFilterChips(svcs, S.svc, 'data-shsvc')}${sortChips(['Latest dub', 'Next dub', 'Name', 'Genre'], S, 'data-shby').replace('</div>', genreSelect(S) + '</div>')}<div class="sub" style="padding:0 14px">${list.length} shows</div>`;
   h += list.map(x => { const li = data.library[x.key];
     return `<div class="row" ${x.malId ? `data-go="${showLink(x.key, x.malId)}"` : ''}>${img(coverFor(x.malId, x.img))}<div class="grow"><div class="t ell">${esc(x.title)}</div>
-      <div class="sub">${x.next ? 'Next: Ep ' + (x.next.ep || '?') + ' · ' + fmtWhen(x.next.air) : x.last ? 'Latest: Ep ' + (x.last.ep || '?') + ' · ' + fmtDate(x.last.air) : x.date ? 'Dub from ' + fmtDate(x.date) : 'Dub announced'}</div><div>${svcChips(x.svcs)}${li && li.status ? `<span class="tag accent">${ST_LABEL[li.status]}</span>` : ''}</div></div>
+      <div class="sub">${seasonNo(x.malId) ? 'Season ' + seasonNo(x.malId) + ' · ' : ''}${x.next ? 'Next: Ep ' + (x.next.ep || '?') + ' · ' + fmtWhen(x.next.air) : x.last ? 'Latest: Ep ' + (x.last.ep || '?') + ' · ' + fmtDate(x.last.air) : x.date ? 'Dub from ' + fmtDate(x.date) : 'Dub announced'}</div><div>${svcChips(x.svcs)}${li && li.status ? `<span class="tag accent">${ST_LABEL[li.status]}</span>` : ''}</div></div>
       ${x.malId ? `<span class="star ${li && li.fav ? 'on' : ''}" data-act data-shfav="${x.malId}" title="Favorite">${mi(li && li.fav ? 'star' : 'star_border', 22)}</span>` : ''}</div>`; }).join('') || '<div class="hint">No shows match.</div>';
   setView(h); bindClicks(view); bindSearch('shq', S); bindGenre(S);
   view.querySelectorAll('[data-sk]').forEach(b => b.onclick = () => { S.kind = b.dataset.sk; render(); });
@@ -1017,12 +1042,45 @@ function pageLibrary() {
   }
   const q = S.q.toLowerCase();
   list = list.filter(e => fmtOk(e.fmt) && genreOk(S, e.malId) && (!q || (e.title || '').toLowerCase().includes(q) || (e.alt || '').toLowerCase().includes(q)));
+  if (S.f === 'all' && !q && S.fmt === 'All') list = list.filter(e => !franExtra[e.malId] || e.fmt === 'MOVIE');   // v7.8: OVAs/specials live under their show's Seasons & related
+  list = groupSeasons(list);
   list = sortList(list, S.by, S.asc, { Popularity: e => e.pop || 0, Name: e => (e.title || '').toLowerCase(), Year: e => e.year || 0, 'Date added': e => e.at || 0, Genre: e => genreKey(e.malId) + '|' + (e.title || '').toLowerCase() });
   let h = libHead(fs, fmts) + (S.q.trim() ? `<div class="row" data-vasearch style="color:var(--accent)"><span style="width:52px;display:flex;justify-content:center">${mi('record_voice_over', 20)}</span><div class="grow"><div class="t">Search voice actors &amp; characters for “${esc(S.q.trim())}”</div><div class="sub">Who voiced a character in English, or an actor's roles</div></div></div>` : '') + `<div class="sub" style="padding:0 14px">${list.length} shows${S.f === 'all' ? ' with an English dub' : ''} · <a href="#/search">search all anime</a></div>`;
   h += list.slice(0, S.limit).map(e => { const li = e.li;
-    return `<div class="row" data-go="${showLink(e.key, e.malId)}">${img(e.cover)}<div class="grow"><div class="t ell">${li && li.fav ? '<span class="fv">' + mi('star', 14) + '</span> ' : ''}${esc(e.title)}</div><div class="sub">${[fmtLabel(e.fmt), e.year].filter(Boolean).join(' · ')}${li ? ' · ' + (ST_LABEL[li.status] || 'Favorite') : ''}</div>${li && e.malId ? progHtml(airOf({ key: e.key, malId: e.malId, media: mediaCache[e.malId], count: epCount({ key: e.key, media: mediaCache[e.malId] }) }), 'thin') : ''}</div></div>`; }).join('');
+    return `<div class="row" data-go="${showLink(e.key, e.malId)}">${img(e.cover)}<div class="grow"><div class="t ell">${li && li.fav ? '<span class="fv">' + mi('star', 14) + '</span> ' : ''}${esc(e.title)}</div><div class="sub">${[e.seasons ? e.seasons + ' seasons' : fmtLabel(e.fmt), e.year].filter(Boolean).join(' · ')}${li ? ' · ' + (e.seasons ? 'Season ' + seasonNo(e.malId) + ' ' : '') + (ST_LABEL[li.status] || 'Favorite') : ''}</div>${li && e.malId ? progHtml(airOf({ key: e.key, malId: e.malId, media: mediaCache[e.malId], count: epCount({ key: e.key, media: mediaCache[e.malId] }) }), 'thin') : ''}</div></div>`; }).join('');
   if (list.length > S.limit) h += `<div style="padding:10px 14px"><button id="more">Show more (${list.length - S.limit} left)</button></div>`;
   setView(h); bindLib();
+}
+/** v7.8: the show's seasons as tabs on its page (each season keeps its own status and episode progress). */
+function seasonStrip(malId) {
+  const ss = seasonsOf(malId); if (ss.length < 2) return '';
+  return `<div class="seasons" data-key="seasons"><div class="sub" style="padding:0 14px">${esc(showName(malId) || '')} · ${ss.length} seasons</div><div class="chips">${ss.map((m, i) => { const k = keyForMal(m), c = catalogData && catalogData.byMal[m], li = data.library[k], cnt = epCount({ key: k, media: mediaCache[m] }) || (c && c.e) || 0, w = watchedCount(k);
+    return `<a class="chip ${m === malId ? 'on' : ''}" href="#/show/${m}?k=${encodeURIComponent(k)}" title="${esc((c && c.t) || '')}">Season ${i + 1}${c && c.y ? ' <span class="sub">' + c.y + '</span>' : ''}${w ? ` <span class="sub">${w}${cnt ? '/' + cnt : ''}${cnt && w >= cnt ? ' ✓' : ''}</span>` : li && li.status ? ` <span class="sub">${esc(ST_LABEL[li.status])}</span>` : ''}</a>`; }).join('')}</div></div>`;
+}
+/** v7.8: Seasons & related from the bundled franchise data when AniList's relations aren't available. */
+function relatedLocal(malId) {
+  if (!fran || !catalogData) return '';
+  const r = rootOf(malId), ss = seasonsOf(malId).filter(m => m !== malId), xs = ((fran.x || {})[r] || []).concat(franExtra[malId] ? [] : []);
+  const own = franExtra[malId]; const extra = own ? seasonsOf(own).concat((fran.x[own] || []).filter(m => m !== malId)) : xs;
+  const list = (own ? extra : ss.concat(xs)).filter((m, i, a) => a.indexOf(m) === i && catalogData.byMal[m]);
+  if (!list.length) return '';
+  return `<div class="section-h" style="cursor:default"><h2 style="font-size:17px">Seasons & related</h2></div><div class="hscroll">${list.map(m => { const c = catalogData.byMal[m], sn = seasonNo(m);
+    return `<div class="cast" data-go="#/show/${m}?k=${encodeURIComponent(keyForMal(m))}">${img(c.c, 'poster')}<div class="ell"><b>${esc(c.t)}</b></div><div class="sub ell">${esc(sn ? 'Season ' + sn : fmtLabel(c.f))}${c.y ? ' · ' + c.y : ''}</div></div>`; }).join('')}</div>`;
+}
+/** v7.8: collapse season rows (list items with malId/title/cover/year/pop/li/at) into one row per show. */
+function groupSeasons(list) {
+  if (!fran) return list;
+  const byR = new Map(), out = [];
+  for (const e of list) { const r = e.malId && franRoot[e.malId]; if (!r) { out.push(e); continue; } if (!byR.has(r)) { byR.set(r, []); out.push(r); } byR.get(r).push(e); }
+  return out.map(r => { if (typeof r === 'object') return r;
+    const hits = byR.get(r), members = fran.g[r], inLib = hits.filter(e => e.li && e.li.status);
+    let rep = inLib.length ? showLevel(inLib.map(e => Object.assign({}, e.li, { key: e.key, malId: e.malId, _e: e })))[0]._e : null;
+    if (!rep) { const lm = members.map(m => ({ m, li: data.library[keyForMal(m)] })).filter(x => x.li && x.li.status);
+      const pick = lm.length ? showLevel(lm.map(x => Object.assign({}, x.li, { key: keyForMal(x.m), malId: x.m })))[0] : null;
+      const m = pick ? pick.malId : r, c = catalogData && catalogData.byMal[m];
+      rep = hits.find(e => e.malId === m) || Object.assign({}, hits[0], { key: keyForMal(m), malId: m, cover: (c && c.c) || hits[0].cover, li: data.library[keyForMal(m)] }); }
+    const c0 = catalogData && catalogData.byMal[r];
+    return Object.assign({}, rep, { title: fran.n[r] || rep.title, seasons: members.length, year: (c0 && c0.y) || rep.year, pop: Math.max(...hits.map(e => e.pop || 0)), at: Math.max(...hits.map(e => e.at || 0)) }); });
 }
 const fmtLabel = f => ({ TV: 'TV', TV_SHORT: 'TV short', MOVIE: 'Movie', OVA: 'OVA', ONA: 'ONA', SPECIAL: 'Special', MUSIC: 'Music' }[f] || f || '');
 function libHead(fs, fmts) {
@@ -1267,6 +1325,7 @@ function pageShow(parts, q) {
       ${nextDub ? `<div class="pink" style="margin-top:4px">Next dub: Ep ${nextDub.ep || '?'} · ${fmtWhen(nextDub.air)}${nextDub.service ? ' · ' + esc(nextDub.service) : ''}</div>` : lastDub ? `<div class="sub" style="margin-top:4px">Latest dub: Ep ${lastDub.ep || '?'} · ${fmtDate(lastDub.air)}</div>` : ''}
       <div class="status-btns">${Object.entries(ST_LABEL).map(([s, l]) => `<button data-st="${s}" class="${li.status === s ? 'on' : ''}">${l}</button>`).join('')}
       <button data-fav class="${li.fav ? 'on' : ''}" style="${li.fav ? 'background:var(--fav);color:#000' : ''}">${mi(li.fav ? 'star' : 'star_border', 18)}Favorite</button></div></div></div>
+    ${seasonStrip(malId)}
     ${desc ? `<div style="padding:0 14px" class="sub" id="desc">${esc(desc.length > 420 ? desc.slice(0, 420) + '…' : desc)}</div>` : fullCache[malId] ? '' : '<div data-key="skel-show"><div class="skel" style="height:96px;margin:0 14px"></div><div class="skel" style="height:88px;margin:12px 14px 0"></div></div>'}
     ${streams.length ? `<div class="section-h" style="cursor:default"><h2 style="font-size:17px">Watch</h2></div><div class="svcrow" style="padding:0 12px 4px;gap:8px">${streams.map(l => svcBadge(l.site, { url: l.url, large: true })).join('')}</div>` : ''}
     <div class="sub" id="tmdb" style="padding:0 14px">${esc(tmdbText[malId] || '')}</div>
@@ -1277,6 +1336,7 @@ function pageShow(parts, q) {
     ${tr ? (U.trailer ? `<div class="yt"><iframe src="https://www.youtube-nocookie.com/embed/${esc(tr)}?autoplay=1&rel=0&playsinline=1" title="Trailer" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe></div>`
       : `<div class="yt" id="ytgo" role="button" aria-label="Play trailer"><img loading="lazy" src="https://i.ytimg.com/vi/${esc(tr)}/hqdefault.jpg" alt=""><span class="play">${mi('play_circle', 64)}</span></div>`) : '<div class="sub" style="padding:0 14px">No trailer on AniList — use “Find English dub trailer”.</div>'}
     ${tr ? '<div class="sub" style="padding:2px 14px">Trailer from AniList (may be Japanese); the button above searches YouTube for the English dub trailer.</div>' : ''}
+    ${!seasons.length && relatedLocal(malId) ? relatedLocal(malId) : ''}
     ${seasons.length ? `<div class="section-h" style="cursor:default"><h2 style="font-size:17px">Seasons & related</h2></div><div class="hscroll">${seasons.map(e => `<div class="cast" data-go="#/show/${e.node.idMal}?k=${encodeURIComponent(keyForMal(e.node.idMal))}">${img(e.node.coverImage.medium, 'poster')}<div class="ell"><b>${esc(titleOf(e.node))}</b></div><div class="sub ell">${esc(e.relationType === 'PREQUEL' ? 'Before' : e.relationType === 'SEQUEL' ? 'Next' : e.relationType === 'PARENT' ? 'Main story' : 'Related')} · ${esc([fmtLabel(e.node.format), e.node.seasonYear].filter(Boolean).join(' '))}</div></div>`).join('')}</div>` : ''}
     <div class="section-h" style="cursor:default"><h2 style="font-size:17px">Related</h2><span class="sub">other English-dubbed shows you might like</span></div><div class="hscroll" id="v7rel">${window.V77 && catalogData ? V77.related(malId) : '<span class="sub">Loading…</span>'}</div>
     <div class="section-h" style="cursor:default"><h2 style="font-size:17px">English dub cast</h2></div><div class="hscroll" id="cast">${castHtml[malId] || '<span class="sub">Loading cast…</span>'}</div>
