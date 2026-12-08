@@ -263,7 +263,7 @@
   function rowsFromObjects(list) {
     const out = [];
     for (const o of list) { if (!o || typeof o !== 'object') continue; let series = '', ep = 0, season = 0;
-      for (const [k, v] of Object.entries(o)) { if (v == null || typeof v === 'object') continue; const s = String(v);
+      for (const [k0, v] of Object.entries(o)) { if (v == null || typeof v === 'object') continue; const s = String(v), k = k0.trim().replace(/[\s-]+/g, '_');
         if (!series && KEYS.series.test(k) && !/episode/i.test(k) && s.length > 1) series = s;
         else if (!ep && KEYS.ep.test(k) && /^\d{1,4}$/.test(s.trim())) ep = +s;
         else if (!season && KEYS.season.test(k) && /^\d{1,2}$/.test(s.trim())) season = +s;
@@ -315,7 +315,8 @@
     if (file.size > 30e6) { toast('That file is too big'); return; }
     if (/\.zip$/i.test(file.name)) { toast('Unzip the Crunchyroll download first, then pick the file with your watch history (.json or .csv)'); return; }
     const t = await file.text(); let rows = [];
-    try { const j = JSON.parse(t); for (const a of findArrays(j)) rows = rows.concat(rowsFromObjects(a)); } catch { rows = /,/.test(t.split('\n')[0] || '') ? parseCSV(t) : []; }
+    try { const j = JSON.parse(t); for (const a of findArrays(j)) rows = rows.concat(rowsFromObjects(a)); } catch { rows = []; }
+    if (!rows.length && /,/.test(t.split('\n')[0] || '')) rows = parseCSV(t);
     if (!rows.length) rows = parseText(t);
     previewCR(rows, file.name);
   };
