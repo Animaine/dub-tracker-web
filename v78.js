@@ -369,14 +369,19 @@
   const FOC = 'a[href], button:not([disabled]), input, select, textarea, [data-go], [data-toggle], [data-ep], [data-info], [data-arcgo], label.row';
   function visible(el) { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden' && !el.closest('[hidden]'); }
   function move(dir) {
-    const all = [...document.querySelectorAll(FOC)].filter(el => visible(el) && !el.closest('#drawer[hidden]') && !(document.querySelector('#dlg:not([hidden])') && !el.closest('#dlg')));
+    const dlgOpen = document.querySelector('#dlg:not([hidden])'), drOpen = !$('#drawer').hidden;
+    const all = [...document.querySelectorAll(FOC)].filter(el => visible(el) && !el.closest('#drawer[hidden]') && !(dlgOpen && !el.closest('#dlg')) && !(!dlgOpen && drOpen && !el.closest('#drawer')));
     const cur = document.activeElement && all.includes(document.activeElement) ? document.activeElement : null;
-    if (!cur) { const first = all.find(el => el.getBoundingClientRect().top >= 0); if (first) first.focus(); return; }
+    if (!cur) { const first = all.find(el => el.closest('#view') && el.getBoundingClientRect().top >= 0) || all.find(el => el.getBoundingClientRect().top >= 0); if (first) { first.focus(); first.scrollIntoView({ block: 'nearest' }); } return; }
     const a = cur.getBoundingClientRect(), ax = a.left + a.width / 2, ay = a.top + a.height / 2;
     let best = null, bd = 1e12;
     for (const el of all) { if (el === cur) continue; const b = el.getBoundingClientRect(), bx = b.left + b.width / 2, by = b.top + b.height / 2, dx = bx - ax, dy = by - ay;
       const ok = dir === 'ArrowRight' ? dx > 4 : dir === 'ArrowLeft' ? dx < -4 : dir === 'ArrowDown' ? dy > 4 : dy < -4; if (!ok) continue;
-      const main = dir === 'ArrowRight' || dir === 'ArrowLeft' ? Math.abs(dx) : Math.abs(dy), cross = dir === 'ArrowRight' || dir === 'ArrowLeft' ? Math.abs(dy) : Math.abs(dx);
+      // distance along the move + misalignment across it (0 when the two boxes overlap across, so wide rows win over small side buttons)
+      const horiz = dir === 'ArrowRight' || dir === 'ArrowLeft';
+      const gap = horiz ? Math.max(0, Math.max(a.top, b.top) - Math.min(a.bottom, b.bottom)) : Math.max(0, Math.max(a.left, b.left) - Math.min(a.right, b.right));
+      const edge = horiz ? (dx > 0 ? b.left - a.right : a.left - b.right) : (dy > 0 ? b.top - a.bottom : a.top - b.bottom);
+      const main = Math.max(0, edge) + (horiz ? Math.abs(dx) : Math.abs(dy)) * 0.1, cross = gap + (horiz ? Math.abs(dy) : Math.abs(dx)) * 0.05;
       const d = main + cross * 2.5; if (d < bd) { bd = d; best = el; } }
     if (best) { best.focus({ preventScroll: true }); best.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' }); }
   }
@@ -391,7 +396,7 @@
       if (e.key.startsWith('Arrow') && !(typing && (e.key === 'ArrowLeft' || e.key === 'ArrowRight'))) { e.preventDefault(); move(e.key); }
       else if (e.key === 'Enter' && t && t.matches && t.matches('[data-go], [data-toggle], [data-ep], [data-arcgo], .cast, label.row')) { e.preventDefault(); t.click(); }
       else if ((e.key === 'Escape' || e.key === 'Backspace' || e.key === 'BrowserBack' || e.key === 'GoBack') && !typing) { e.preventDefault(); const d = $('#dlg'); if (!d.hidden) d.hidden = true; else if (!$('#drawer').hidden) openDrawer(false); else goBack(); }
-      else if ((e.key === 'm' || e.key === 'ContextMenu') && !typing) { openDrawer($('#drawer').hidden); }
+      else if ((e.key === 'm' || e.key === 'ContextMenu') && !typing) { const open = $('#drawer').hidden; openDrawer(open); if (open) { const a = $('#drawer a'); if (a) a.focus(); } }
     });
   };
   V.tvOff = () => { document.body.classList.remove('tv'); };
