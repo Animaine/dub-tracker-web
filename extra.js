@@ -18,6 +18,8 @@
   // ---------------- Stats ----------------
   let statsLoading = false;
   X.stats = function () {
+    // v7.9.1: interactive Stats (lazy v791.js) when the feature is on
+    if (feat('statsx')) { if (window.V791) return V791.stats(); setTitle('Stats'); setView('<div class="hint">Loading…</div>'); needV791().then(() => render(), e => setView(`<div class="hint">${esc(e.message)}</div>`)); return; }
     setTitle('Stats'); loadCatalog();
     const rows = libRows(), ids = rows.map(r => r.malId);
     if (!statsLoading) { statsLoading = true; Promise.all([ensureDurations(ids.filter(i => rows.find(r => r.malId === i).w)), loadCasts ? loadCasts(rows.filter(r => r.w || r.fav).map(r => r.malId)).catch(() => {}) : 0]).then(() => render()); }
