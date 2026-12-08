@@ -275,11 +275,11 @@
   function parseCSV(t) { const lines = t.split(/\r?\n/).filter(Boolean); if (lines.length < 2) return []; const split = l => { const out = []; let cur = '', q = false; for (const ch of l) { if (ch === '"') q = !q; else if (ch === ',' && !q) { out.push(cur); cur = ''; } else cur += ch; } out.push(cur); return out.map(s => s.trim()); };
     const head = split(lines[0]); return rowsFromObjects(lines.slice(1, 50001).map(l => { const c = split(l), o = {}; head.forEach((h, i) => o[h] = c[i]); return o; })); }
   function parseText(t) {   // pasted from crunchyroll.com/history or typed: "Show S2 E5 …", "Show - Episode 5", or a show line followed by "E5 - Title" lines
-    const out = []; let cur = '';
+    const out = []; let cur = '', curS = 0;
     for (let l of t.split(/\r?\n/)) { l = l.trim(); if (!l) continue; let m;
-      if ((m = l.match(/^(.+?)\s*[-–—|:,]?\s*(?:S(?:eason)?\s*(\d{1,2})\s*[,\s]*)?(?:E|Ep\.?|Episode)\s*(\d{1,4})\b/i)) && !/^(S(eason)?\s*\d+\s*)?(E|Ep|Episode)\s*\d/i.test(l)) { out.push({ series: m[1].trim(), season: +m[2] || 0, ep: +m[3] }); cur = m[1].trim(); }
-      else if ((m = l.match(/^(?:S(?:eason)?\s*(\d{1,2})\s*[,\s]*)?(?:E|Ep\.?|Episode)\s*(\d{1,4})\b/i)) && cur) out.push({ series: cur, season: +m[1] || 0, ep: +m[2] });
-      else if (l.length >= 3 && l.length <= 120 && !/^\d+%$|^\d+:\d+|^(watch|play|resume|delete|remove|history)$/i.test(l)) cur = l.replace(/\s*\((dub|sub|english dub|english)\)\s*$/i, ''); }
+      if ((m = l.match(/^(.+?)\s*[-–—|:,]?\s*(?:S(?:eason)?\s*(\d{1,2})\s*[,\s]*)?(?:E|Ep\.?|Episode)\s*(\d{1,4})\b/i)) && !/^(S(eason)?\s*\d+\s*)?(E|Ep|Episode)\s*\d/i.test(l)) { cur = m[1].trim(); curS = +m[2] || 0; out.push({ series: cur, season: curS, ep: +m[3] }); }
+      else if ((m = l.match(/^(?:S(?:eason)?\s*(\d{1,2})\s*[,\s]*)?(?:E|Ep\.?|Episode)\s*(\d{1,4})\b/i)) && cur) { if (+m[1]) curS = +m[1]; out.push({ series: cur, season: curS, ep: +m[2] }); }
+      else if (l.length >= 3 && l.length <= 120 && !/^\d+%$|^\d+:\d+|^(watch|play|resume|delete|remove|history)$/i.test(l)) { cur = l.replace(/\s*\((dub|sub|english dub|english)\)\s*$/i, ''); curS = 0; } }
     return out;
   }
   function matchSeries(name, season) {
@@ -290,7 +290,7 @@
       if (!s) { const A = new Set(n.split(' ')), B = new Set(a.split(' ')); const inter = [...A].filter(x => B.has(x)).length; const j = inter / new Set([...A, ...B]).size; if (j >= 0.6) s = 1 + j; }
       if (s > bs || (s === bs && s && (c.p || 0) > ((best && best.p) || 0))) { best = c; bs = s; } }
     if (!best) return null;
-    const ss = seasonsOf(best.m); const m = season > 1 && ss.length >= season ? ss[season - 1] : (season <= 1 && ss.length > 1 ? ss[0] : best.m);
+    const ss = seasonsOf(best.m); const m = season > 1 && ss.length >= season ? ss[season - 1] : (season === 1 && ss.length > 1 ? ss[0] : best.m);
     return catOf(m) || best;
   }
   async function previewCR(rows, src) {
