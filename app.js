@@ -82,7 +82,7 @@ async function handleRedirect() {
   const saved = ls.get('dt.pkce', null);
   history.replaceState(null, '', REDIRECT + (location.hash || '#/backup'));
   if (p.has('error')) { toast('Dropbox: ' + (p.get('error_description') || p.get('error'))); return; }
-  if (!saved || saved.state !== p.get('state')) { toast('Dropbox sign-in expired; try Link Dropbox again'); return; }
+  if (!saved || saved.state !== p.get('state') || Date.now() - (saved.at || 0) > 30 * 60000) { toast('Dropbox sign-in expired; try Link Dropbox again'); return; }
   const r = await fetch('https://api.dropboxapi.com/oauth2/token', { method: 'POST', body: new URLSearchParams({ code: p.get('code'), grant_type: 'authorization_code', client_id: DBX_KEY, code_verifier: saved.v, redirect_uri: REDIRECT }) });
   const text = await r.text();
   if (!r.ok) { toast('Dropbox sign-in failed: ' + dbxSummary(text)); return; }
@@ -878,7 +878,7 @@ const svcMono = n => SVC_MONO[n] || (n || '?').replace(/[^A-Za-z0-9]/g, '').slic
 /** One consistent service badge (logo tile + name, rounded, thin brand outline) used everywhere. */
 function svcBadge(name, opt = {}) {
   const tag = opt.url ? 'a' : 'span', mine = (data.myProviders || []).includes(name);
-  return `<${tag} class="svcb ${opt.large ? 'lgx' : ''} ${opt.large && mine ? 'mine' : ''}" style="--bc:${svcColor(name)}" ${opt.url ? `href="${esc(opt.url)}" target="_blank" rel="noopener"` : ''}>${svcLogo(name)}${esc(name)}</${tag}>`;
+  return `<${tag} class="svcb ${opt.large ? 'lgx' : ''} ${opt.large && mine ? 'mine' : ''}" style="--bc:${svcColor(name)}" ${opt.url && /^https?:\/\//i.test(opt.url) ? `href="${esc(opt.url)}" target="_blank" rel="noopener"` : ''}>${svcLogo(name)}${esc(name)}</${tag}>`;
 }
 const svcChips = list => { const l = list || []; return l.length ? `<div class="svcrow">${l.slice(0, 4).map(s => svcBadge(s.name)).join('')}${l.length > 4 ? `<span class="svcb more">+${l.length - 4}</span>` : ''}</div>` : ''; };
 
