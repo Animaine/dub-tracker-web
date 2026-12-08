@@ -53,7 +53,8 @@
   let mayCache = null, mayAt = 0;
   V.mayLike = function () {
     if (!catalogData) { loadCatalog(); return []; }
-    const libSig = Object.keys(data.library).length + ':' + (data.watched || []).length;
+    const tasteOn = feat('taste') && getR('taste'); if (tasteOn && !(window.V78 && V78.tasteReady())) { needV78().then(V => V.loadTasteData()).then(() => { mayCache = null; render(); }, () => {}); }
+    const libSig = Object.keys(data.library).length + ':' + (data.watched || []).length + ':' + (tasteOn ? tasteOn.at : 0) + ':' + !!(window.V78 && V78.tasteReady());
     if (mayCache && mayAt === libSig) return mayCache;
     const have = inLib(), gw = {}, stems = new Set();
     for (const v of Object.values(data.library)) { if (!v.malId) continue; const c = catalogData.byMal[v.malId]; if (c) stems.add(stem(c.t)); if (v.status === ST.NOT_FOR_ME) continue;
@@ -65,13 +66,15 @@
       if (have.has(c.m) || !c.g || kidHidden(c.m) || c.g.includes('Hentai') || stems.has(stem(c.t))) continue;
       if (/season|part \d|2nd|3rd|\bII\b|movie/i.test(c.t) && c.f !== 'MOVIE') continue;   // sequels: shown on their show page instead
       const s = c.g.reduce((n, g) => n + Math.max(gw[g] || 0, 0), 0) / tot;
-      if (s <= 0) continue;
-      out.push({ c, s: s * 4 + Math.log10((c.p || 10) + 10) });
+      const adj = tasteOn && window.V78 ? V78.adj(c) : 0; if (tasteOn && window.V78 && V78.avoid(c)) continue;   // v7.8 taste profile weights
+      if (s <= 0 && adj <= 0) continue;
+      out.push({ c, s: s * 4 + adj + Math.log10((c.p || 10) + 10) });
     }
     const seen = new Set(); mayCache = []; mayAt = libSig;
     for (const x of out.sort((a, b) => b.s - a.s)) { const k = stem(x.c.t); if (seen.has(k)) continue; seen.add(k); mayCache.push(x.c); if (mayCache.length >= 20) break; }
     return mayCache;
   };
+  V.resetMay = () => { mayCache = null; };
   V.mayHtml = list => list.length ? `<div class="hscroll" data-key="mayl">${list.map(c => tile(c, (c.g || []).slice(0, 2).join(' · '))).join('')}</div>` : `<div class="hint">${catalogData ? 'Add or rate a few shows and picks appear here.' : 'Loading…'}</div>`;
 
   // ---------- 6/7/13/18/20: show-page panel ----------
@@ -129,14 +132,15 @@
     const dq = DUBQ[malId], cc = (CASTCH[malId] || []).concat(castDiffs(malId, m));
     const stars = [1, 2, 3, 4, 5].map(i => `<button class="star ${rt.r >= i ? 'on' : ''}" data-v7star="${i}" aria-label="${i} stars">${mi(rt.r >= i ? 'star' : 'star_border', 22)}</button>`).join('');
     const cols = colList();
+    const F = feat;   // v7.8: each piece can be switched off in Settings → Features
     return `<div class="v7p">
-      <div class="v7row"><span class="lbl">Your rating</span>${stars}${rt.r ? `<button class="ghost sm" data-v7unrate>Clear</button>` : ''}</div>
-      <div class="v7row"><textarea id="v7note" rows="${rt.note ? 2 : 1}" maxlength="500" placeholder="Notes (only you see these)">${esc(rt.note || '')}</textarea></div>
-      <div class="v7row"><span class="lbl">${mi('replay', 18)} Rewatches</span><button class="ib sm" data-v7rw="-1" aria-label="One less">−</button><b>${rw ? rw.n : 0}</b><button class="ib sm" data-v7rw="1" aria-label="One more">+</button><span class="sub">${rw && rw.n ? 'last ' + fmtDate(rw.at) : 'first-watch progress is kept'}</span></div>
-      ${pAir.out.size ? `<div class="v7row"><span class="lbl">${mi('event', 18)} Binge plan</span><select id="v7pace">${[1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20].map(n => `<option value="${n}" ${n === pace ? 'selected' : ''}>${n} eps/day</option>`).join('')}</select><span class="sub">${left ? `${left} aired episode${left === 1 ? '' : 's'} left → done by <b>${done.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })}</b>` : 'Caught up on everything that\'s out'}</span></div>` : ''}
-      <div class="v7row"><button class="chip" id="v7col">${mi('folder', 16)} ${cols.filter(c => c.items.includes(malId)).map(c => esc(c.name)).join(', ') || 'Add to a collection'}</button><a class="chip" href="#/party/${malId}">${mi('group', 16)} Watch party</a></div>
-      ${dq ? `<div class="v7row v7q">${dq.map(([t, s]) => `<span class="tag pink">${esc(t)}</span><span class="sub">${esc(s)}</span>`).join('')}</div>` : ''}
-      ${cc.length ? `<div class="v7row v7q"><span class="lbl">Cast changes</span><div class="sub">${cc.map(esc).join('<br>')}</div></div>` : rel(m).length && castCache[malId] && !castChecked[malId] ? `<div class="v7row"><button class="ghost sm" id="v7cc">Check English cast changes across seasons</button></div>` : ''}
+      ${F('ratings') ? `<div class="v7row"><span class="lbl">Your rating</span>${stars}${rt.r ? `<button class="ghost sm" data-v7unrate>Clear</button>` : ''}</div>
+      <div class="v7row"><textarea id="v7note" rows="${rt.note ? 2 : 1}" maxlength="500" placeholder="Notes (only you see these)">${esc(rt.note || '')}</textarea></div>` : ''}
+      ${F('rewatch') ? `<div class="v7row"><span class="lbl">${mi('replay', 18)} Rewatches</span><button class="ib sm" data-v7rw="-1" aria-label="One less">−</button><b>${rw ? rw.n : 0}</b><button class="ib sm" data-v7rw="1" aria-label="One more">+</button><span class="sub">${rw && rw.n ? 'last ' + fmtDate(rw.at) : 'first-watch progress is kept'}</span></div>` : ''}
+      ${F('binge') && pAir.out.size ? `<div class="v7row"><span class="lbl">${mi('event', 18)} Binge plan</span><select id="v7pace">${[1, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20].map(n => `<option value="${n}" ${n === pace ? 'selected' : ''}>${n} eps/day</option>`).join('')}</select><span class="sub">${left ? `${left} aired episode${left === 1 ? '' : 's'} left → done by <b>${done.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })}</b>` : 'Caught up on everything that\'s out'}</span></div>` : ''}
+      <div class="v7row">${F('collections') ? `<button class="chip" id="v7col">${mi('folder', 16)} ${cols.filter(c => c.items.includes(malId)).map(c => esc(c.name)).join(', ') || 'Add to a collection'}</button>` : ''}${F('party') ? `<a class="chip" href="#/party/${malId}">${mi('group', 16)} Watch party</a>` : ''}${window.V78 ? V78.showChips(malId, key, title) : ''}</div>
+      ${F('dubq') && dq ? `<div class="v7row v7q">${dq.map(([t, s]) => `<span class="tag pink">${esc(t)}</span><span class="sub">${esc(s)}</span>`).join('')}</div>` : ''}
+      ${!F('castch') ? '' : cc.length ? `<div class="v7row v7q"><span class="lbl">Cast changes</span><div class="sub">${cc.map(esc).join('<br>')}</div></div>` : rel(m).length && castCache[malId] && !castChecked[malId] ? `<div class="v7row"><button class="ghost sm" id="v7cc">Check English cast changes across seasons</button></div>` : ''}
     </div>`;
   };
   V.bindShow = function (malId, key, title, root) {
@@ -147,6 +151,7 @@
     const pc = root.querySelector('#v7pace'); if (pc) pc.onchange = () => { ls.set('dt.pace', +pc.value); render(); };
     const cb = root.querySelector('#v7col'); if (cb) cb.onclick = () => { const cols = colList(); popMenu(cb, cols.map(c => ({ icon: c.items.includes(malId) ? 'check' : '', label: c.name, on: () => { const s = new Set(c.items); s.has(malId) ? s.delete(malId) : s.add(malId); putR('col:' + c.id, { name: c.name, items: [...s] }); render(); } })).concat([{ sep: true }, { icon: 'add', label: 'New collection…', on: () => { const n = (prompt('Collection name (e.g. Comfort shows)') || '').trim().slice(0, 40); if (n) { putR('col:' + Date.now().toString(36), { name: n, items: [malId] }); render(); } } }])); };
     const cc = root.querySelector('#v7cc'); if (cc) cc.onclick = () => { castChecked[malId] = 1; cc.disabled = true; cc.textContent = 'Checking…'; const m = fullCache[malId] || mediaCache[malId]; Promise.all(rel(m).slice(0, 6).map(id => fetchCast(id).catch(() => null))).then(() => render()); };
+    if (window.V78) V78.bindChips(root, malId, key, title);
     bindPlan(root); bindClicks(root);
   };
 
@@ -199,7 +204,7 @@
 
   // ---------- 16. Episode reactions + history ----------
   const EMO = ['🔥', '😂', '😭', '😱', '🤯', '❤️', '😴', '👍'];
-  V.reactHtml = (key, n) => { const r = getR('rx:' + key + '#' + n) || {};
+  V.reactHtml = (key, n) => { if (!feat('reactions')) return ''; const r = getR('rx:' + key + '#' + n) || {};
     return `<div class="sub" style="margin-top:10px"><b>Your reaction</b></div><div class="v7emo">${EMO.map(e => `<button class="${r.e === e ? 'on' : ''}" data-v7emo="${e}">${e}</button>`).join('')}</div><input id="v7rnote" maxlength="140" placeholder="One-line note (optional)" value="${esc(r.note || '')}" style="width:100%;margin-top:6px">`; };
   V.bindReact = (root, key, n, title, malId) => {
     const set = patch => { const r = getR('rx:' + key + '#' + n) || {}; const v = Object.assign({ e: r.e || '', note: r.note || '', t: title, m: malId }, patch); if (!v.e && !v.note) delR('rx:' + key + '#' + n); else putR('rx:' + key + '#' + n, v); };

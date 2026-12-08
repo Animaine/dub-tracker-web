@@ -133,8 +133,14 @@
   // ---------------- Family view (opt-in; read-only JSON in your own Dropbox, shared by a link you create) ----------------
   const FAM_PATH = '/DubTracker-family.json';
   const fam = { loaded: {}, err: {} };
-  X.familyPayload = () => { const rows = libRows().filter(r => r.status !== ST.NOT_FOR_ME); const pick = f => rows.filter(f).sort((a, b) => b.at - a.at).slice(0, 200).map(r => ({ t: r.title, m: r.malId, w: r.w }));
-    return { kind: 'dubtracker-family', v: 1, name: ls.get('dt.famName', '') || 'Someone', updated: Date.now(), watching: pick(r => r.status === ST.WATCHING), favorites: pick(r => r.fav), plan: pick(r => r.status === ST.PLAN), watched: pick(r => r.status === ST.WATCHED) }; };
+  const maxEp = key => { let n = 0; for (const w of watchedSet) { const i = w.lastIndexOf('#'); if (i === key.length && w.startsWith(key)) n = Math.max(n, +w.slice(i + 1) || 0); } return n; };
+  X.familyPayload = () => { const rows = libRows().filter(r => r.status !== ST.NOT_FOR_ME); const pick = f => rows.filter(f).sort((a, b) => b.at - a.at).slice(0, 200).map(r => ({ t: r.title, m: r.malId, w: r.w, n: maxEp(r.key) }));
+    // v7.8 family hub: profile, family watchlist (fw:), recommendations sent (fr:, last 90 days), episode reactions (rx:, emoji only)
+    const x7 = Object.entries(data.x77 || {}).filter(([, v]) => v && !v.del), now = Date.now();
+    const rx = {}; x7.filter(([k, v]) => k.startsWith('rx:') && v.e && v.m).sort((a, b) => b[1].at - a[1].at).slice(0, 500).forEach(([k, v]) => { rx[v.m + '#' + k.slice(k.lastIndexOf('#') + 1)] = v.e; });
+    return { kind: 'dubtracker-family', v: 2, id: famId(), emoji: ls.get('dt.famEmoji', ''), name: ls.get('dt.famName', '') || 'Someone', updated: now, watching: pick(r => r.status === ST.WATCHING), favorites: pick(r => r.fav), plan: pick(r => r.status === ST.PLAN), watched: pick(r => r.status === ST.WATCHED),
+      fw: x7.filter(([k]) => k.startsWith('fw:')).map(([k, v]) => ({ m: +k.slice(3), t: v.t })).slice(0, 200),
+      recs: x7.filter(([k, v]) => k.startsWith('fr:') && now - v.at < 90 * 864e5).map(([, v]) => ({ to: v.to, toName: v.toName, m: v.m, t: v.t, note: v.note, at: v.at })).slice(0, 100), rx }; };
   X.publishFamily = async () => {
     if (!dbx) throw new Error('Link Dropbox first (Settings → Backup)');
     const r = await dbxCall('https://content.dropboxapi.com/2/files/upload', { 'Content-Type': 'application/octet-stream', 'Dropbox-API-Arg': JSON.stringify({ path: FAM_PATH, mode: 'overwrite', mute: true }) }, JSON.stringify(X.familyPayload()));
