@@ -46,7 +46,7 @@
 
   // ---------- 22. Smart Home feed ----------
   V.feedItems = function () {
-    const now = Date.now(), seen = ls.get('dt.feedSeen', {}), out = [], lib = data.library;
+    const now = Date.now(), seen = ls.get('dt.feedSeen', {}), out = [], lib = favLib();
     refreshFamily();
     // a) new dub episodes of your shows (last 10 days, not watched), one item per show
     const eps = {};
@@ -344,7 +344,7 @@
     setTitle('Taste profile');
     if (!catalogData || !studio || !vaIdx) { setView('<div class="hint">Building your taste profile…</div>'); Promise.all([loadCatalog(), loadStudio(), loadVA()]).then(render); return; }
     const w = tasteW(), dims = { g: {}, s: {}, v: {}, e: {} };
-    for (const v of Object.values(data.library)) { if (!v.malId || v.status === ST.NOT_FOR_ME || kidHidden(v.malId)) continue; const c = catOf(v.malId); if (!c) continue;
+    for (const v of Object.values(favLib())) { if (!v.malId || v.status === ST.NOT_FOR_ME || kidHidden(v.malId)) continue; const c = catOf(v.malId); if (!c) continue;
       const r = (window.V77 && V77.getR('rt:' + keyForMal(v.malId))) || {}; const wt = 1 + (v.fav ? 2 : 0) + (v.status === ST.WATCHED ? 1 : 0) + ((r.r || 3) - 3) * 0.7;
       for (const g of c.g || []) dims.g[g] = (dims.g[g] || 0) + wt;
       if (studio[c.m]) dims.s[studio[c.m]] = (dims.s[studio[c.m]] || 0) + wt;

@@ -4,7 +4,7 @@
   const X = window.X = {};
   const hours = m => Math.round(m / 6) / 10;
   const durCache = ls.get('dt.dur', {});   // malId -> minutes per episode (AniList), filled lazily for Stats
-  const libRows = () => Object.entries(data.library).filter(([, v]) => v.malId).map(([k, v]) => ({ key: k, ...v, w: watchedCount(k) }));
+  const libRows = () => Object.entries(favLib()).filter(([, v]) => v.malId).map(([k, v]) => ({ key: k, ...v, w: watchedCount(k) }));
   const wlog = () => ls.get('dt.wlog', {});
   async function ensureDurations(ids) {
     const miss = ids.filter(i => !(i in durCache) && !(mediaCache[i] && mediaCache[i].duration)).slice(0, 150);

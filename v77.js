@@ -57,7 +57,7 @@
     const libSig = Object.keys(data.library).length + ':' + (data.watched || []).length + ':' + (tasteOn ? tasteOn.at : 0) + ':' + !!(window.V78 && V78.tasteReady());
     if (mayCache && mayAt === libSig) return mayCache;
     const have = inLib(), gw = {}, stems = new Set();
-    for (const v of Object.values(data.library)) { if (!v.malId) continue; const c = catalogData.byMal[v.malId]; if (c) stems.add(stem(c.t)); if (v.status === ST.NOT_FOR_ME) continue;
+    for (const v of Object.values(favLib())) { if (!v.malId) continue; const c = catalogData.byMal[v.malId]; if (c) stems.add(stem(c.t)); if (v.status === ST.NOT_FOR_ME) continue;
       const wt = (v.fav ? 3 : 0) + (v.status === ST.WATCHED ? 2 : v.status === ST.WATCHING ? 2 : 1) + ((getR('rt:' + keyForMal(v.malId)) || {}).r || 3) - 3;
       for (const g of genresOf(v.malId)) gw[g] = (gw[g] || 0) + wt; }
     const tot = Object.values(gw).reduce((a, b) => a + Math.max(b, 0), 0) || 1;

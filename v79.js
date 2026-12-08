@@ -12,11 +12,11 @@ window.V79 = (() => {
   const ago = t => { const s = (Date.now() - t) / 1000; return s < 3600 ? Math.max(1, Math.round(s / 60)) + ' min ago' : s < 86400 ? Math.round(s / 3600) + ' h ago' : Math.round(s / 86400) + ' d ago'; };
   const until = t => { const s = Math.max(0, (t - Date.now()) / 1000), d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600); return d ? `${d}d ${h}h` : h ? `${h}h ${Math.floor(s % 3600 / 60)}m` : `${Math.max(1, Math.floor(s / 60))}m`; };
   const row = (m, sub, right) => { const c = cat(m); if (!c) return ''; const li = libOf(m);
-    return `<div class="row" data-go="${goShow(m)}">${img(c.c)}<div class="grow"><div class="t ell">${li && li.fav ? '<span class="fv">' + mi('star', 14) + '</span> ' : ''}${esc(c.t)}</div><div class="sub">${sub}</div></div>${right || ''}${li && li.status ? `<span class="tag">${esc((ST_LABEL[li.status] || '').replace('Currently ', ''))}</span>` : `<button class="ghost" data-act data-add79="${m}" title="Add to Plan to watch" aria-label="Add to Plan to watch">${mi('add_circle_outline', 22)}</button>`}</div>`; };
+    return `<div class="row" data-go="${goShow(m)}">${img(c.c)}<div class="grow"><div class="t ell">${effFavMal(m) ? '<span class="fv">' + mi('star', 14) + '</span> ' : ''}${esc(c.t)}</div><div class="sub">${sub}</div></div>${right || ''}${li && li.status ? `<span class="tag">${esc((ST_LABEL[li.status] || '').replace('Currently ', ''))}</span>` : `<button class="ghost" data-act data-add79="${m}" title="Add to Plan to watch" aria-label="Add to Plan to watch">${mi('add_circle_outline', 22)}</button>`}</div>`; };
   const bind = () => { bindClicks(view); view.querySelectorAll('[data-add79]').forEach(b => b.onclick = e => { e.stopPropagation(); addPlan(+b.dataset.add79); }); };
   const fmtL = c => [fmtLabel(c.f), c.f !== 'MOVIE' && c.e ? c.e + ' eps' : '', c.y].filter(Boolean).join(' · ');
   // taste: genre weights from your lists (favorites count most)
-  function taste() { const w = {}; let tot = 0; for (const v of Object.values(data.library)) { if (!v.malId || v.status === ST.NOT_FOR_ME) continue; const k = v.fav ? 3 : v.status === ST.PLAN ? 1 : 2; for (const g of genresOf(v.malId)) { w[g] = (w[g] || 0) + k; tot += k; } } for (const g in w) w[g] /= tot || 1; return w; }
+  function taste() { const w = {}; let tot = 0; for (const v of Object.values(favLib())) { if (!v.malId || v.status === ST.NOT_FOR_ME) continue; const k = v.fav ? 3 : v.status === ST.PLAN ? 1 : 2; for (const g of genresOf(v.malId)) { w[g] = (w[g] || 0) + k; tot += k; } } for (const g in w) w[g] /= tot || 1; return w; }
   const tmatch = (w, m) => genresOf(m).reduce((s, g) => s + (w[g] || 0), 0);
   const meta = () => got('meta.json');
   const scoreOf = m => { const x = meta() && meta().m[m]; return x ? x[0] : 0; };
@@ -83,33 +83,136 @@ window.V79 = (() => {
       for (const [m, at] of seen[a.id].n) if (Date.now() - at < 30 * 86400000) out.push({ m, at, name: a.name, id: a.id }); }
     ls.set('dt.varoles', seen); return out.sort((a, b) => b.at - a.at);
   }
-  // ---------- 32: voice-actor universe (tap a node to explore) ----------
+  // ---------- 32: voice-actor universe (v7.9.2: guided, focused, with legend, info card, search, list view) ----------
+  const GS = { sel: null, limit: 8, view: 'graph', q: '', zoom: 1, px: 0, py: 0, center: null };
+  const gLabel = k => k[0] === 'a' ? ((vaIdx.names[+k.slice(1)] || [])[1] || '?') : ((cat(+k.slice(1)) || {}).t || 'Show');
+  const showWatched = m => { const k = keyForMal(m), li = data.library[k]; return !!(li && li.status === ST.WATCHED) || watchedCount(k) > 0; };
+  const shortT = (s, n) => s.length > n ? s.slice(0, n - 1).trim() + '…' : s;
+  function roleOf(vaId, m) { const c = castCache[m]; if (!c || !c.members) return null; const r = c.members.filter(x => x.vaId === vaId && x.main !== false).map(x => x.char); return r.length ? [...new Set(r)].slice(0, 3).join(', ') : null; }
+  function gGuideHtml() {
+    const steps = [['Circles are voice actors', 'A circle with initials is a voice actor.'], ['Posters are shows', 'A poster in a circle is a show.'],
+      ['Lines = voiced a role', 'A line between an actor and a show means they voiced a character in it. Orange means it\'s in your lists; a thicker line means more connections.'],
+      ['Tap, pinch, search', 'Tap a circle to highlight its connections and read a plain-English card. Tap “Go to” to move there. Pinch to zoom, drag to move, or use Search to jump to anyone.']];
+    return `<div class="gguide" id="gguide" role="dialog" aria-modal="true" aria-label="How the voice actor universe works"><div class="gguide-c"><div class="gg-steps">${steps.map(([t, d], i) => `<div class="gg-step ${i ? '' : 'on'}" data-ggs="${i}"><div class="gg-n">${i + 1} / ${steps.length}</div><b>${t}</b><div class="sub">${d}</div></div>`).join('')}</div>
+      <div class="gg-dots">${steps.map((_, i) => `<i class="${i ? '' : 'on'}"></i>`).join('')}</div><div class="row" style="justify-content:flex-end;gap:8px;padding:8px 0 0"><button id="ggskip">Skip</button><button class="primary" id="ggnext">Next</button></div></div></div>`;
+  }
+  function gBindGuide() {
+    const g = $('#gguide'); if (!g) return; let i = 0; const n = g.querySelectorAll('.gg-step').length;
+    const show = () => { g.querySelectorAll('.gg-step').forEach((s, j) => s.classList.toggle('on', j === i)); g.querySelectorAll('.gg-dots i').forEach((s, j) => s.classList.toggle('on', j === i)); g.querySelector('#ggnext').textContent = i === n - 1 ? 'Got it' : 'Next'; };
+    const close = () => { ls.set('dt.graphGuide', 1); g.remove(); };
+    g.querySelector('#ggnext').onclick = () => { if (i < n - 1) { i++; show(); } else close(); };
+    g.querySelector('#ggskip').onclick = close;
+  }
   V.graph = parts => {
     setTitle('Voice actor universe'); loadCatalog();
     if (!vaIdx || !catalogData) { loadVaIdx().then(() => render()); setView('<div class="hint">Loading the voice-actor index…</div>'); return; }
     if (!vaIdx.names.length) { setView('<div class="hint">The voice-actor index isn\'t available right now.</div>'); return; }
     let c = parts[1] || '';
-    if (!c) { const f = Object.values(data.favActors || {}).find(a => vaIdx.byId[a.id] != null); if (f) c = 'a' + vaIdx.byId[f.id]; else { const m = Object.values(data.library).map(v => v.malId).find(m => vaIdx.byMal[m]); c = m ? 'm' + m : 'a0'; } }
-    const isA = c[0] === 'a', id = +c.slice(1), mine = new Set(Object.values(data.library).map(v => v.malId));
-    let center, nodes;
-    if (isA) { const [aid, name] = vaIdx.names[id] || []; center = { label: name, sub: (vaIdx.shows[id] || []).length + ' dubbed shows', go: '#/actor/' + aid };
-      nodes = (vaIdx.shows[id] || []).filter(m => cat(m) && !kidHidden(m)).sort((a, b) => (mine.has(b) - mine.has(a)) || (cat(b).p - cat(a).p)).slice(0, 16).map(m => ({ k: 'm' + m, label: cat(m).t, img: cat(m).c, mine: mine.has(m), n: (vaIdx.byMal[m] || []).length })); }
-    else { const k = cat(id); center = { label: k ? k.t : 'Show', img: k && k.c, sub: (vaIdx.byMal[id] || []).length + ' indexed English voices', go: goShow(id) };
-      nodes = (vaIdx.byMal[id] || []).map(i => [i, vaIdx.shows[i].filter(m => mine.has(m)).length, vaIdx.shows[i].length]).sort((a, b) => b[1] - a[1] || b[2] - a[2]).slice(0, 16).map(([i, mn, n]) => ({ k: 'a' + i, label: vaIdx.names[i][1], mine: mn > 1, n })); }
-    const W = 360, R = 138, cx = W / 2, cy = W / 2, ini = s => s.split(/\s+/).map(x => x[0]).slice(0, 2).join('');
-    const pos = nodes.map((n, i) => { const a = -Math.PI / 2 + i * 2 * Math.PI / Math.max(1, nodes.length); return [cx + R * Math.cos(a), cy + R * Math.sin(a)]; });
-    const circ = (x, y, r, n, key) => `<g class="g79n" ${key ? `data-g79="${key}" tabindex="0" role="button" aria-label="${esc(n.label)}"` : ''}><circle cx="${x}" cy="${y}" r="${r}" fill="${n.mine ? 'var(--accent)' : '#2a2b31'}" stroke="${n.mine ? 'var(--accent)' : '#555'}" stroke-width="2"/>${n.img ? `<clipPath id="cp${key || 'c'}"><circle cx="${x}" cy="${y}" r="${r - 2}"/></clipPath><image href="${esc(typeof hiRes === 'function' ? hiRes(n.img, 2 * r * dprBucket()) : n.img)}" x="${x - r}" y="${y - r}" width="${2 * r}" height="${2 * r}" clip-path="url(#cp${key || 'c'})" preserveAspectRatio="xMidYMid slice"/>` : `<text x="${x}" y="${y + 5}" text-anchor="middle" font-size="${r > 30 ? 18 : 13}" fill="#fff" font-weight="700">${esc(ini(n.label))}</text>`}<title>${esc(n.label)}</title></g>`;
-    let svg = `<svg viewBox="0 0 ${W} ${W}" class="g79" role="img" aria-label="Network around ${esc(center.label)}">` + pos.map(([x, y], i) => `<line x1="${cx}" y1="${cy}" x2="${x}" y2="${y}" stroke="${nodes[i].mine ? 'var(--accent)' : '#444'}" stroke-opacity=".7" stroke-width="${1 + Math.min(4, nodes[i].n / 6)}"/>`).join('');
-    svg += pos.map(([x, y], i) => circ(x, y, 22, nodes[i], nodes[i].k)).join('') + circ(cx, cy, 40, center, '') + '</svg>';
-    const trail = (V.trail = (V.trail || []).filter(t => t !== c).concat(c).slice(-6));
-    let h = `<div class="sub" style="padding:6px 14px">Tap any circle to move to it. Orange = in your lists. Thicker lines = more connections.</div><div style="display:flex;justify-content:center;padding:4px">${svg}</div>
-      <div class="panel" style="text-align:center"><b>${esc(center.label)}</b><div class="sub">${esc(center.sub)}</div><a class="chip" href="${center.go}" style="margin-top:6px">Open ${isA ? 'actor' : 'show'}</a></div>`;
-    if (trail.length > 1) h += `<div class="chips">${trail.slice(0, -1).map(t => `<button class="chip" data-g79="${t}">← ${esc(t[0] === 'a' ? vaIdx.names[+t.slice(1)][1] : (cat(+t.slice(1)) || { t: '?' }).t).slice(0, 24)}</button>`).join('')}</div>`;
-    h += nodes.map(n => `<div class="row" data-g79="${n.k}" style="cursor:pointer"><span style="width:52px;display:flex;justify-content:center">${n.img ? img(n.img) : mi('person', 24)}</span><div class="grow"><div class="t ell">${esc(n.label)}</div><div class="sub">${n.k[0] === 'a' ? n.n + ' dubbed shows' : n.n + ' indexed voices'}${n.mine ? ' · in your lists' : ''}</div></div>${mi('hub', 20)}</div>`).join('');
+    if (!c) { const f = Object.values(data.favActors || {}).find(a => vaIdx.byId[a.id] != null); if (f) c = 'a' + vaIdx.byId[f.id]; else { const m = Object.values(favLib()).map(v => v.malId).find(m => m && vaIdx.byMal[m]); c = m ? 'm' + m : 'a0'; } }
+    if (GS.center !== c) { GS.center = c; GS.sel = null; GS.limit = 8; GS.zoom = 1; GS.px = GS.py = 0; }
+    const isA = c[0] === 'a', id = +c.slice(1);
+    const mine = new Set(Object.values(favLib()).filter(v => v.status !== ST.NOT_FOR_ME).map(v => v.malId));
+    let all;
+    if (isA) all = (vaIdx.shows[id] || []).filter(m => cat(m) && !kidHidden(m)).sort((a, b) => (mine.has(b) - mine.has(a)) || (cat(b).p - cat(a).p)).map(m => ({ k: 'm' + m, label: cat(m).t, img: cat(m).c, mine: mine.has(m), watched: showWatched(m), n: (vaIdx.byMal[m] || []).length }));
+    else all = (vaIdx.byMal[id] || []).map(i => [i, vaIdx.shows[i].filter(m => mine.has(m)).length, vaIdx.shows[i].length]).sort((a, b) => b[1] - a[1] || b[2] - a[2]).map(([i, mn, n]) => ({ k: 'a' + i, label: vaIdx.names[i][1], mine: mn > 0, mineN: mn, n }));
+    const nodes = all.slice(0, GS.limit);
+    const centerShows = isA ? (vaIdx.shows[id] || []) : [];
+    const center = isA ? { label: gLabel(c), sub: `${centerShows.length} dubbed show${centerShows.length === 1 ? '' : 's'}` } : { label: gLabel(c), img: (cat(id) || {}).c, sub: `${all.length} indexed English voices` };
+    const trail = (V.trail = (V.trail || []).filter(t => t !== c).concat(c).slice(-8));
+    // ---- toolbar
+    let h = `<div class="gsub">Start in the middle (your top favorite voice actor unless you picked another). Tap a circle to see what it connects to.</div>
+      <div class="gtb"><div class="gsearch">${mi('search', 18)}<input id="gq" type="search" placeholder="Find a voice actor or show" value="${esc(GS.q)}" autocomplete="off"></div>
+        <button class="ib" id="gq_help" aria-label="How this works" title="How this works">?</button>
+        <button class="ib" id="gview" aria-label="${GS.view === 'graph' ? 'Show as a list' : 'Show as a graph'}" title="${GS.view === 'graph' ? 'List view' : 'Graph view'}">${mi(GS.view === 'graph' ? 'view_list' : 'hub', 20)}</button></div>
+      <div id="gqres" class="gqres" hidden></div>`;
+    if (trail.length > 1) h += `<div class="gcrumb" aria-label="Your path"><button class="chip" id="gback">← Back</button>${trail.map((t, i) => `${i ? '<span class="gsep">›</span>' : ''}<button class="chip ${i === trail.length - 1 ? 'on' : ''}" data-ggo="${t}">${esc(shortT(gLabel(t), 22))}</button>`).join('')}</div>`;
+    if (GS.view === 'graph') {
+      const W = 360, R = 128, cx = W / 2, cy = W / 2, ini = s => s.split(/\s+/).map(x => x[0]).slice(0, 2).join('');
+      const pos = nodes.map((n, i) => { const a = -Math.PI / 2 + i * 2 * Math.PI / Math.max(1, nodes.length); return [cx + R * Math.cos(a), cy + R * Math.sin(a)]; });
+      const sel = GS.sel;
+      const dim = k => sel && sel !== k ? ' dim' : '';
+      const node = (x, y, r, n, key, isCenter) => {
+        const cls = `g79n${isCenter ? ' ctr' : ''}${sel === key ? ' sel' : ''}${dim(key)}`;
+        const fill = n.mine && !isCenter ? 'rgba(244,117,33,.25)' : '#2a2b31';
+        return `<g class="${cls}" data-gsel="${key}" tabindex="0" role="button" aria-label="${esc(n.label)}${isCenter ? ' (center)' : ''}"><circle cx="${x}" cy="${y}" r="${r}" fill="${fill}" stroke="${sel === key || isCenter ? 'var(--accent)' : n.mine ? 'var(--accent)' : '#666'}" stroke-width="${sel === key ? 4 : isCenter ? 3 : 2}"/>${n.img ? `<clipPath id="cp${key}"><circle cx="${x}" cy="${y}" r="${r - 2}"/></clipPath><image href="${esc(typeof hiRes === 'function' ? hiRes(n.img, 2 * r * dprBucket()) : n.img)}" x="${x - r}" y="${y - r}" width="${2 * r}" height="${2 * r}" clip-path="url(#cp${key})" preserveAspectRatio="xMidYMid slice"/>` : `<text x="${x}" y="${y + (r > 30 ? 6 : 5)}" text-anchor="middle" font-size="${r > 30 ? 18 : 13}" fill="#fff" font-weight="700">${esc(ini(n.label))}</text>`}<title>${esc(n.label)}</title></g>`;
+      };
+      // labels: center always; the selected node; otherwise up to 4 (every other one), placed outside the circle, never overlapping
+      const labelFor = new Set([c]); if (sel && sel !== c) labelFor.add(sel); else if (!sel && nodes.length <= 4) nodes.forEach(n => labelFor.add(n.k));
+      else if (!sel) nodes.forEach((n, i) => { if (i % 2 === 0 && labelFor.size < 5) labelFor.add(n.k); });
+      let svg = `<svg viewBox="0 0 ${W} ${W}" class="g79" id="gsvg" role="img" aria-label="Network around ${esc(center.label)}"><g id="gzoom" transform="translate(${GS.px} ${GS.py}) scale(${GS.zoom})">`;
+      svg += pos.map(([x, y], i) => `<line class="g79l${sel && sel !== nodes[i].k ? ' dim' : ''}" x1="${cx}" y1="${cy}" x2="${x}" y2="${y}" stroke="${nodes[i].mine ? 'var(--accent)' : '#555'}" stroke-width="${1 + Math.min(4, nodes[i].n / 6)}"/>`).join('');
+      svg += pos.map(([x, y], i) => node(x, y, 22, nodes[i], nodes[i].k, false)).join('') + node(cx, cy, 38, center, c, true);
+      svg += pos.map(([x, y], i) => { if (!labelFor.has(nodes[i].k)) return ''; const dx = x - cx, dy = y - cy, L = Math.hypot(dx, dy) || 1, lx = x + dx / L * 30, ly = y + dy / L * 30 + 4;
+        let X = lx, Y = ly; const side = Math.abs(dx / L) > 0.45;
+        let anchor = side ? 'middle' : dx / L > 0.3 ? 'start' : dx / L < -0.3 ? 'end' : 'middle';
+        if (side) { X = x; Y = dy < 0 ? y - 28 : y + 36; }   // side nodes: label above/below, so it never runs off the edge
+        X = Math.max(44, Math.min(W - 44, X));
+        return `<text class="g79t" x="${X}" y="${Y}" text-anchor="${anchor}">${esc(shortT(nodes[i].label, 16))}</text>`; }).join('');
+      svg += `<text class="g79t ctr" x="${cx}" y="${cy + 56}" text-anchor="middle">${esc(shortT(center.label, 20))}</text></g></svg>`;
+      h += `<div class="gwrap">${svg}<div class="gzb"><button class="ib" data-gz="in" aria-label="Zoom in">+</button><button class="ib" data-gz="out" aria-label="Zoom out">−</button><button class="ib" id="greset" aria-label="Reset view" title="Reset view">${mi('replay', 18)}</button></div></div>`;
+      h += `<div class="glegend" aria-label="Legend"><span><i class="lg-a">AB</i> Voice actor</span><span><i class="lg-s"></i> Show (poster)</span><span><i class="lg-l"></i> Line = voiced a role</span><span><i class="lg-o"></i> Orange = in your lists</span><span><i class="lg-w"></i> Thicker line = more connections</span></div>`;
+      if (all.length > nodes.length || GS.limit > 8) h += `<div class="row" style="justify-content:center;gap:8px;padding:4px"><span class="sub">Showing ${nodes.length} of ${all.length}</span>${all.length > nodes.length ? `<button class="chip" id="gmore">Show more (+${Math.min(8, all.length - nodes.length)})</button>` : ''}${GS.limit > 8 ? '<button class="chip" id="gless">Show fewer</button>' : ''}</div>`;
+    }
+    // ---- info card (selected node, else the center)
+    const k = GS.sel || c, kA = k[0] === 'a', kid = +k.slice(1);
+    let card;
+    if (kA) {
+      const shows = vaIdx.shows[kid] || [], inLists = shows.filter(m => mine.has(m)), watched = shows.filter(m => showWatched(m));
+      const others = shows.filter(m => !inLists.includes(m)).sort((a, b) => ((cat(b) || {}).p || 0) - ((cat(a) || {}).p || 0)).slice(0, 3).map(m => (cat(m) || {}).t).filter(Boolean);
+      const role = !isA ? roleOf(vaIdx.names[kid][0], id) : null;
+      card = `<b>${esc(gLabel(k))}</b> · voice actor<div class="sub">${watched.length} show${watched.length === 1 ? '' : 's'} you've watched · ${inLists.length} in your lists · ${shows.length} dubbed shows in the index</div>
+        ${role ? `<div class="sub">In ${esc(gLabel(c))}: ${esc(role)}</div>` : ''}${others.length ? `<div class="sub">Also in ${esc(others.join(', '))}${shows.length > others.length + inLists.length ? '…' : ''}</div>` : ''}`;
+    } else {
+      const vas = vaIdx.byMal[kid] || [], li = data.library[keyForMal(kid)];
+      const names = vas.slice(0, 4).map(i => vaIdx.names[i][1]);
+      const role = isA && k !== c ? roleOf(vaIdx.names[id][0], kid) : null;
+      card = `<b>${esc(gLabel(k))}</b> · show<div class="sub">${vas.length} indexed English voices${li && li.status ? ' · ' + esc(ST_LABEL[li.status] || '') : ''}${effFavMal(kid) ? ' · ★ favorite' : ''}</div>
+        ${role ? `<div class="sub">${esc(gLabel(c))} voiced ${esc(role)} here</div>` : ''}${names.length ? `<div class="sub">Voices include ${esc(names.join(', '))}${vas.length > names.length ? '…' : ''}</div>` : ''}`;
+    }
+    const openHref = kA ? '#/actor/' + vaIdx.names[kid][0] : goShow(kid);
+    h += `<div class="panel gcard" aria-live="polite"><div>${card}</div><div class="row" style="gap:8px;margin-top:8px;flex-wrap:wrap">${k !== c ? `<button class="primary" data-ggo="${k}">Go to ${esc(shortT(gLabel(k), 22))}</button>` : ''}<a class="chip" href="${openHref}">Open ${kA ? 'actor' : 'show'} page</a>${GS.sel ? '<button class="chip" id="gunsel">Clear selection</button>' : ''}</div></div>`;
+    if (GS.view === 'list') {
+      h += `<div class="sub" style="padding:6px 14px 0">${isA ? 'Shows' : 'Voice actors'} connected to ${esc(center.label)} (${all.length})</div>` + all.map(n => `<div class="row ${GS.sel === n.k ? 'gselrow' : ''}" data-gsel="${n.k}" style="cursor:pointer"><span style="width:52px;display:flex;justify-content:center">${n.img ? img(n.img) : mi('person', 24)}</span><div class="grow"><div class="t ell">${esc(n.label)}</div><div class="sub">${n.k[0] === 'a' ? n.n + ' dubbed shows' : n.n + ' indexed voices'}${n.mine ? ' · in your lists' : ''}</div></div>${mi('chevron_right', 20)}</div>`).join('');
+    }
+    if (feat('graphguide') && !ls.get('dt.graphGuide', 0)) h += gGuideHtml();
     setView(h); bindClicks(view);
-    view.querySelectorAll('[data-g79]').forEach(el => { el.onclick = () => { segReplace = true; location.replace('#/graph/' + el.dataset.g79); }; el.onkeydown = e => { if (e.key === 'Enter') el.onclick(); }; });
+    const goTo = t => { segReplace = true; location.replace('#/graph/' + t); };
+    view.querySelectorAll('[data-ggo]').forEach(b => b.onclick = () => goTo(b.dataset.ggo));
+    view.querySelectorAll('[data-gsel]').forEach(el => { const f = () => { const t = el.dataset.gsel; GS.sel = t === c || GS.sel === t ? null : t; render(); }; el.onclick = f; el.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); f(); } }; });
+    if ($('#gunsel')) $('#gunsel').onclick = () => { GS.sel = null; render(); };
+    if ($('#gback')) $('#gback').onclick = () => { const prev = trail[trail.length - 2]; V.trail = trail.slice(0, -1); goTo(prev); };
+    if ($('#gmore')) $('#gmore').onclick = () => { GS.limit += 8; render(); };
+    if ($('#gless')) $('#gless').onclick = () => { GS.limit = 8; render(); };
+    $('#gview').onclick = () => { GS.view = GS.view === 'graph' ? 'list' : 'graph'; render(); };
+    $('#gq_help').onclick = () => { ls.set('dt.graphGuide', 0); render(); };
+    gBindGuide();
+    // search
+    const qi = $('#gq'), qr = $('#gqres');
+    const doSearch = () => { const q = qi.value.trim().toLowerCase(); GS.q = qi.value; if (q.length < 2) { qr.hidden = true; return; }
+      const acts = vaIdx.names.map((x, i) => ['a' + i, x[1]]).filter(x => x[1].toLowerCase().includes(q)).slice(0, 6);
+      const shows = catalogData.items.filter(x => (x.t || '').toLowerCase().includes(q) && vaIdx.byMal[x.m] && !kidHidden(x.m)).slice(0, 6).map(x => ['m' + x.m, x.t]);
+      qr.innerHTML = acts.concat(shows).map(([kk, t]) => `<button class="gqitem" data-ggo="${kk}"><span class="gqkind">${kk[0] === 'a' ? 'Actor' : 'Show'}</span>${esc(t)}</button>`).join('') || '<div class="sub" style="padding:8px">No matches.</div>';
+      qr.hidden = false; qr.querySelectorAll('[data-ggo]').forEach(b => b.onclick = () => { GS.q = ''; goTo(b.dataset.ggo); }); };
+    qi.oninput = doSearch; if (GS.q) doSearch();
+    // zoom / pan
+    const svg = $('#gsvg'), gz = $('#gzoom');
+    if (svg) {
+      const apply = () => gz.setAttribute('transform', `translate(${GS.px} ${GS.py}) scale(${GS.zoom})`);
+      const setZ = z => { GS.zoom = Math.max(0.6, Math.min(3, z)); apply(); };
+      view.querySelectorAll('[data-gz]').forEach(b => b.onclick = () => setZ(GS.zoom * (b.dataset.gz === 'in' ? 1.25 : 0.8)));
+      $('#greset').onclick = () => { GS.zoom = 1; GS.px = GS.py = 0; GS.sel = null; GS.limit = 8; render(); };
+      const pts = new Map(); let moved = false, pinch0 = 0, z0 = 1;
+      const toSvg = e => { const r = svg.getBoundingClientRect(); return [(e.clientX - r.left) * 360 / r.width, (e.clientY - r.top) * 360 / r.height]; };
+      svg.addEventListener('pointerdown', e => { pts.set(e.pointerId, toSvg(e)); moved = false; if (pts.size === 2) { const [a, b] = [...pts.values()]; pinch0 = Math.hypot(a[0] - b[0], a[1] - b[1]); z0 = GS.zoom; } });
+      svg.addEventListener('pointermove', e => { if (!pts.has(e.pointerId)) return; const p = toSvg(e), o = pts.get(e.pointerId); pts.set(e.pointerId, p);
+        if (pts.size === 2) { const [a, b] = [...pts.values()]; const d = Math.hypot(a[0] - b[0], a[1] - b[1]); if (pinch0) setZ(z0 * d / pinch0); moved = true; }
+        else if (GS.zoom !== 1 || GS.px || GS.py) { const dx = p[0] - o[0], dy = p[1] - o[1]; if (Math.abs(dx) + Math.abs(dy) > 1) moved = true; GS.px += dx; GS.py += dy; apply(); } });
+      const up = e => { pts.delete(e.pointerId); pinch0 = 0; };
+      svg.addEventListener('pointerup', up); svg.addEventListener('pointercancel', up);
+      svg.addEventListener('click', e => { if (moved) { e.stopPropagation(); e.preventDefault(); moved = false; } }, true);
+      svg.addEventListener('wheel', e => { if (!e.ctrlKey) return; e.preventDefault(); setZ(GS.zoom * (e.deltaY < 0 ? 1.1 : 0.9)); }, { passive: false });
+    }
   };
-
   // ---------- 36: studio pages with your progress ----------
   const progOf = m => { const k = keyForMal(m), c = cat(m), tot = (c && c.e) || 0; let w = 0; for (const x of watchedSet) if (x.lastIndexOf('#') === k.length && x.startsWith(k)) w++; return [w, tot]; };
   V.studio = parts => {
@@ -207,7 +310,7 @@ window.V79 = (() => {
     if (feat('nowwatch')) for (const [k, r] of Object.entries(data.x77 || {})) { if (!k.startsWith('nw:') || r.del || k === 'nw:' + dev || now - r.at > 7 * 86400000 || !r.m) continue;
       out.push(`<div class="row" data-go="${goShow(r.m)}">${img(cat(r.m) ? cat(r.m).c : '')}<div class="grow"><div class="sub">${mi('devices', 14)} On ${esc(r.name || 'another device')} · ${ago(r.at)}</div><div class="t ell">${esc(r.t || (cat(r.m) || {}).t || '')}</div><div class="sub">Finished ep ${r.n} · continue with ep ${r.n + 1}${tsLine(r.e, r.n + 1)}</div></div>${mi('play_arrow', 24)}</div>`); }
     if (feat('finale')) { const sched = allSched();
-      for (const [k, v] of Object.entries(data.library)) { if (!v.malId || !(v.fav || v.status === ST.WATCHING || v.status === ST.PLAN)) continue; const c = cat(v.malId), cnt = c && c.e; if (!cnt) continue;
+      for (const [k, v] of Object.entries(favLib())) { if (!v.malId || !(v.fav || v.status === ST.WATCHING || v.status === ST.PLAN)) continue; const c = cat(v.malId), cnt = c && c.e; if (!cnt) continue;
         const fin = sched.find(s => (s.showKey === k || s.malId === v.malId) && s.ep === cnt); if (!fin) continue;
         if (fin.air > now && fin.air - now < 14 * 86400000) out.push(`<div class="row" data-go="${goShow(v.malId)}">${img(c.c)}<div class="grow"><div class="sub">${mi('timer', 14)} Dub finale in ${until(fin.air)}</div><div class="t ell">${esc(v.title || c.t)}</div><div class="sub">Ep ${cnt} · ${fmtWhen(fin.air)}</div></div></div>`);
         else if (fin.air <= now && now - fin.air < 21 * 86400000) { const w = progOf(v.malId)[0]; if (w < cnt) out.push(`<div class="row" data-go="${goShow(v.malId)}">${img(c.c)}<div class="grow"><div class="sub" style="color:var(--green)">${mi('check_circle', 14)} Binge-ready</div><div class="t ell">${esc(v.title || c.t)}</div><div class="sub">All ${cnt} dubbed episodes are out · ${cnt - w} to go</div></div></div>`); } } }
@@ -217,7 +320,7 @@ window.V79 = (() => {
   // 38 + 43 alerts (while the site is open, like the other web alerts)
   V.checkAlerts = () => {
     const done = ls.get('dt.bingeN', {}), list = [], now = Date.now(), sched = allSched();
-    if (feat('finale')) for (const [k, v] of Object.entries(data.library)) { if (!v.malId || done[v.malId] || !(v.fav || v.status === ST.WATCHING || v.status === ST.PLAN)) continue; const c = cat(v.malId), cnt = c && c.e; if (!cnt) continue;
+    if (feat('finale')) for (const [k, v] of Object.entries(favLib())) { if (!v.malId || done[v.malId] || !(v.fav || v.status === ST.WATCHING || v.status === ST.PLAN)) continue; const c = cat(v.malId), cnt = c && c.e; if (!cnt) continue;
       const fin = sched.find(s => (s.showKey === k || s.malId === v.malId) && s.ep === cnt); if (fin && fin.air <= now && now - fin.air < 3 * 86400000) { done[v.malId] = now; list.push({ title: v.title || c.t, body: `Binge-ready: all ${cnt} English dub episodes are out.`, tag: 'binge-' + v.malId, url: location.pathname + goShow(v.malId) }); } }
     ls.set('dt.bingeN', done);
     const go = () => { if (feat('varoles')) { const told = ls.get('dt.varolesN', {}); for (const r of newRoles()) { const id = r.id + ':' + r.m; if (told[id]) continue; told[id] = now; const c = cat(r.m); list.push({ title: r.name, body: 'New English dub role: ' + (c ? c.t : 'a new show'), tag: 'varole-' + id, url: location.pathname + goShow(r.m) }); } ls.set('dt.varolesN', told); } alertOut(list); };
@@ -252,7 +355,7 @@ window.V79 = (() => {
 
   // ---------- 42: calendar export ----------
   V.ics = () => {
-    const now = Date.now(), mine = k => { const v = data.library[k]; return v && v.status !== ST.NOT_FOR_ME && (v.fav || v.status === ST.WATCHING || v.status === ST.PLAN); };
+    const FL79 = favLib(), now = Date.now(), mine = k => { const v = FL79[k]; return v && v.status !== ST.NOT_FOR_ME && (v.fav || v.status === ST.WATCHING || v.status === ST.PLAN); };
     const evs = allSched().filter(s => s.air > now - 86400000 && s.air < now + 60 * 86400000 && mine(s.showKey));
     const f = t => new Date(t).toISOString().replace(/[-:]/g, '').replace(/\.\d+/, ''), e = s => String(s).replace(/[\\;,]/g, x => '\\' + x).replace(/\n/g, '\\n');
     const L = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Dub Tracker//My dubs//EN', 'X-WR-CALNAME:My English dubs'];
