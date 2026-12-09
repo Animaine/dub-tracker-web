@@ -585,6 +585,66 @@ window.V793 = (() => {
     view.querySelectorAll('[data-couchg]').forEach(b => b.onclick = () => { const g = CS.guests[+b.dataset.couchg], gn = b.dataset.genre; if (g.likes.has(gn)) g.likes.delete(gn); else g.likes.add(gn); render(); });
     const add = $('#couchadd'); if (add) add.onclick = () => { const n = prompt('Name of the person on the couch'); if (n && n.trim()) { CS.guests.push({ name: n.trim().slice(0, 20), likes: new Set() }); render(); } };
   };
+  // ---------- (19) new-season catch-up ----------
+  const cuState = {};     // malId -> {done, tv}
+  const cuOpen = new Set();
+  const cuKey = (malId, n) => (typeof keyForMal === 'function' && keyForMal(malId)) || String(malId);
+  function cuData(malId) {
+    const ss = seasonsOf(malId).filter(m => { const c = catalogData && catalogData.byMal[m]; return !c || !c.f || ['TV', 'TV_SHORT', 'ONA'].includes(c.f); });
+    const idx = ss.indexOf(malId);
+    if (idx <= 0) return null;
+    const prev = ss.slice(0, idx);
+    const tv = cuState[malId] && cuState[malId].tv;
+    const items = [], seen = new Set(), matched = [];
+    const addMatched = m => matched.push(m);
+    const add = (m, n, why, r) => { const k = m + '#' + n; if (seen.has(k)) { const it = items.find(x => x.m === m && x.n === n); if (!it.why.includes(why)) it.why += ' · ' + why; return; } seen.add(k); items.push({ m, n, why, r }); };
+    const nEp = m => (catalogData && catalogData.byMal[m] && catalogData.byMal[m].e) || 0;
+    // 1. finale of the season right before
+    const p = prev[prev.length - 1]; if (nEp(p)) add(p, nEp(p), 'Season finale');
+    // 2. arc climaxes: last episode of each canon story arc in earlier seasons (from the arc guide)
+    const arcs = typeof arcTable !== 'undefined' && arcTable ? arcTable : null;
+    for (const m of prev) {
+      const t = arcs && arcs[m]; if (!t || !t.arcs) continue; let off = 0; const cnt = nEp(m);
+      for (const [name, len] of t.arcs) { const end = off + len; off = end; if (/filler|recap/i.test(name)) continue; if (/^Season \d+$/i.test(name)) continue; if (cnt && end > cnt) continue; add(m, end, `End of arc: ${name.replace(/\s*\(.*\)$/, '')}`); }
+    }
+    // 3. top-rated episodes of earlier seasons (TVmaze)
+    const hows = [];
+    if (tv && !tv.none) for (const m of prev) {
+      const sl = V.tvSlice(tv, m, nEp(m)); if (!sl) continue;
+      const rated = sl.eps.filter(e => e.r != null).sort((a, b) => b.r - a.r).slice(0, 3);
+      for (const e of rated) add(m, e.n, 'Top-rated', +e.r);
+      if (rated.length) { hows.push(sl.how); addMatched(m); }
+    }
+    const order = m => prev.indexOf(m);
+    items.sort((a, b) => order(a.m) - order(b.m) || a.n - b.n);
+    const unmatched = prev.filter(m => !matched.includes(m));
+    const finT = (catalogData && catalogData.byMal[p] && catalogData.byMal[p].t) || 'the previous season';
+    return { unmatchedNames: unmatched.map(m => (catalogData && catalogData.byMal[m] && catalogData.byMal[m].t) || 'Season ' + (seasonsOf(m).indexOf(m) + 1)), prevTitle: finT, prev, items, tvLoaded: !!cuState[malId] && cuState[malId].done, tvNone: !!(tv && tv.none), how: [...new Set(hows)].join('; '), arcData: !!(arcs), prevName: m => (catalogData && catalogData.byMal[m] && catalogData.byMal[m].t) || 'Season ' + (seasonsOf(m).indexOf(m) + 1) };
+  }
+  V.catchupHtml = malId => {
+    const d = cuData(malId); if (!d) return '';
+    const open = cuOpen.has(malId);
+    const head = `<div class="panel catchup" data-key="catchup"><div style="display:flex;align-items:center;gap:8px"><b class="grow">New-season catch-up</b><button class="chip" data-cu="${malId}">${open ? 'Hide' : `Show ${d.items.length || ''} key episodes`}</button></div>
+      <div class="sub">Key episodes of ${d.prev.length > 1 ? 'the earlier seasons' : esc(d.prevTitle)} to rewatch before this one.</div>`;
+    if (!open) return head + '</div>';
+    const list = d.items.map(it => { const w = watchedSet.has(cuKey(it.m, it.n) + '#' + it.n);
+      return `<div class="row" style="padding:4px 0" data-go="#/show/${it.m}?k=${encodeURIComponent(cuKey(it.m, it.n))}"><div class="grow"><b>${esc(d.prevName(it.m))}</b> · Episode ${it.n}${it.r != null ? ` <span class="sub">★ ${it.r.toFixed(1)}</span>` : ''}<div class="sub">${esc(it.why)}</div></div>${w ? '<span class="pill" style="color:#66bb6a">watched</span>' : ''}</div>`; }).join('');
+    const notes = [];
+    if (!d.tvLoaded) notes.push('Loading top-rated episodes from TVmaze…');
+    else if (d.tvNone) notes.push("No TVmaze page found for this show, so top-rated episodes aren't listed.");
+    else if (d.unmatchedNames.length) notes.push(`Couldn't match ${d.unmatchedNames.join(', ')} to TVmaze, so top-rated episodes ${d.unmatchedNames.length > 1 ? 'for those seasons' : 'there'} aren't listed.`);
+    if (!d.arcData) notes.push('Loading the arc guide…');
+    else if (!d.items.some(x => x.why.startsWith('End of arc'))) notes.push('No story-arc list for the earlier seasons, so no arc climaxes are listed.');
+    return head + (list || '<div class="sub">No key episodes known yet.</div>') + notes.map(n => `<div class="sub">${esc(n)}</div>`).join('') + `<div class="sub">Based on season finales, the arc guide (Wikipedia) and TVmaze viewer ratings${d.how ? ' (' + esc(d.how) + ')' : ''}. Nothing is hand-picked.</div></div>`;
+  };
+  V.loadCatchup = async malId => {
+    if (cuState[malId] && cuState[malId].done) return;
+    try { await Promise.resolve(loadCatalog()); } catch (e) {}
+    if (typeof loadArcs === 'function' && !arcTable) { try { await fetch('data/arcs.json').then(r => r.json()).then(j => { arcTable = j; }); } catch (e) {} }
+    let tv = null; try { tv = await tvmazeEpisodes(malId); } catch (e) {}
+    cuState[malId] = { done: true, tv };
+  };
+  if (!window.__cuBound) { window.__cuBound = true; document.addEventListener('click', e => { const b = e.target.closest('[data-cu]'); if (!b) return; e.preventDefault(); e.stopPropagation(); const m = +b.dataset.cu; if (cuOpen.has(m)) cuOpen.delete(m); else cuOpen.add(m); if (typeof render === 'function') render(); }, true); }
   // ---------- (18) weekly dub schedule poster ----------
   let posterWeek = 0;   // 0 = this week, 1 = next week
   const weekStart = off => { const d = new Date(); d.setHours(0, 0, 0, 0); const dow = (d.getDay() + 6) % 7; d.setDate(d.getDate() - dow + off * 7); return d.getTime(); };
