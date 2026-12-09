@@ -68,5 +68,54 @@ window.V793 = (() => {
     </div>`).join('') || '<div class="hint">No services found.</div>';
     setView(h); bindClicks(view);
   };
+  // ---------- (4) watch order guides ----------
+  let woData = null, woP = null;
+  const needWo = () => woP || (woP = fetch('data/watchorder.json').then(r => r.ok ? r.json() : null).catch(() => null).then(j => { woData = j || { chrono: {} }; return woData; }));
+  const franRootOf = m => (franExtra[m] || rootOf(m));
+  function franMembers(root) {
+    const ss = (fran && fran.g[root]) || [], xs = (fran && (fran.x || {})[root]) || [];
+    return [...new Set([...ss, ...xs])].filter(m => catalogData && catalogData.byMal[m]);
+  }
+  V.hasGuide = malId => { const r = franRootOf(malId); return franMembers(r).length >= 2; };
+  const woMode = {};   // root -> 'release' | 'chrono'
+  function entryState(m) {
+    const k = keyForMal(m), li = data.library[k], c = catalogData.byMal[m];
+    const cnt = epCount({ key: k, media: mediaCache[m] }) || (c && c.e) || 0, w = watchedCount(k);
+    if (li && li.status === ST.WATCHED) return ['watched', '✓ Watched'];
+    if (w && cnt && w >= cnt) return ['watched', '✓ Watched'];
+    if (li && li.status === ST.WATCHING) return ['watching', `Watching${w ? ` · ${w}${cnt ? '/' + cnt : ''}` : ''}`];
+    if (w) return ['watching', `${w}${cnt ? '/' + cnt : ''} watched`];
+    if (li && li.status === ST.PLAN) return ['plan', 'Plan to watch'];
+    return ['', ''];
+  }
+  V.orderHtml = malId => {
+    const root = franRootOf(malId), mem = franMembers(root);
+    if (mem.length < 2) return '';
+    const cat = m => catalogData.byMal[m];
+    const rel = mem.slice().sort((a, b) => ((cat(a).y || 9999) - (cat(b).y || 9999)) || ((cat(a).at || 0) - (cat(b).at || 0)));
+    const cur = woData && woData.chrono && woData.chrono[root];
+    let mode = woMode[root] || 'release'; if (mode === 'chrono' && !cur) mode = 'release';
+    const list = mode === 'chrono' ? cur.order.filter(x => cat(x[0])) : rel.map(m => [m, '']);
+    if (mode === 'chrono') for (const m of rel) if (!list.some(x => x[0] === m)) list.push([m, '']);
+    const done = list.filter(x => entryState(x[0])[0] === 'watched').length;
+    const nextI = list.findIndex(x => entryState(x[0])[0] !== 'watched');
+    const name = (fran.n && fran.n[root]) || showName(malId) || cat(malId).t;
+    let h = `<div class="section-h" style="cursor:default" data-key="wo-h"><h2 style="font-size:17px">Watch order</h2></div><div class="panel wo" data-key="wo">
+      <div class="sub">${esc(name)} · ${list.length} parts · you've watched ${done}</div>
+      <div class="chips" style="padding:6px 0"><button class="chip ${mode === 'release' ? 'on' : ''}" data-womode="release" data-woroot="${root}">Release order</button>
+        <button class="chip ${mode === 'chrono' ? 'on' : ''}" data-womode="chrono" data-woroot="${root}" ${cur ? '' : 'disabled title="No curated story order for this franchise yet"'}>Story order${cur ? '' : ' (not available)'}</button></div>`;
+    if (mode === 'release') h += `<div class="sub">Sorted by the year each part first aired.${cur ? '' : ' We don\'t have a checked story order for this franchise yet, so it isn\'t offered.'}</div>`;
+    else h += `<div class="sub">${esc(cur.note || '')}</div>`;
+    h += `<ol class="wolist">${list.map((x, i) => { const m = x[0], c = cat(m), [cls, st] = entryState(m);
+      return `<li class="woitem ${cls} ${m === malId ? 'cur' : ''} ${i === nextI ? 'next' : ''}" data-go="#/show/${m}?k=${encodeURIComponent(keyForMal(m))}">
+        <div class="grow"><div class="t">${esc(c.t)}</div><div class="sub">${esc(fmtLabel(c.f))}${c.y ? ' · ' + c.y : ''}${x[1] ? ' · ' + esc(x[1]) : ''}${st ? ' · ' + st : ''}${i === nextI ? ' · <b>next for you</b>' : ''}</div></div></li>`; }).join('')}</ol></div>`;
+    return h;
+  };
+  let woDel = false;
+  V.bindOrder = root => {
+    if (woDel) return; woDel = true;
+    root.addEventListener('click', e => { const b = e.target.closest('[data-womode]'); if (!b) return; e.stopPropagation(); if (b.disabled) return; woMode[+b.dataset.woroot] = b.dataset.womode; render(); });
+  };
+  V.loadOrder = () => Promise.all([franP, Promise.resolve(loadCatalog()), needWo()]);
   return V;
 })();

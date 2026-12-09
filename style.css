@@ -311,3 +311,7 @@ img.avatar.sm { width: 28px; height: 28px; }
 .dubtag.mine { background: rgba(244,117,33,.25); color: var(--accent); }
 .svcb.wtw.dub { outline: 1px solid rgba(76,175,80,.5); }
 .subp .sv-keep { color: #ffb74d; font-weight: 700; } .subp .sv-soon { color: #ffd54f; font-weight: 700; } .subp .sv-ok { color: var(--green); font-weight: 700; }
+.wo .wolist { margin: 6px 0 0; padding-left: 26px; } .wo .woitem { padding: 6px 4px; cursor: pointer; border-radius: 8px; } .wo .woitem.watched .t { opacity: .65; } .wo .woitem.next { background: rgba(244,117,33,.12); } .wo .woitem.cur .t { color: var(--accent, #f47521); }
+.wo .chip[disabled] { opacity: .45; }
+.wo .wolist { margin: 6px 0 0; padding-left: 26px; } .wo .woitem { padding: 6px 4px; cursor: pointer; border-radius: 8px; } .wo .woitem.watched .t { opacity: .65; } .wo .woitem.next { background: rgba(244,117,33,.12); } .wo .woitem.cur .t { color: var(--accent, #f47521); }
+.wo .chip[disabled] { opacity: .45; }
