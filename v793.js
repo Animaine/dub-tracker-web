@@ -585,5 +585,61 @@ window.V793 = (() => {
     view.querySelectorAll('[data-couchg]').forEach(b => b.onclick = () => { const g = CS.guests[+b.dataset.couchg], gn = b.dataset.genre; if (g.likes.has(gn)) g.likes.delete(gn); else g.likes.add(gn); render(); });
     const add = $('#couchadd'); if (add) add.onclick = () => { const n = prompt('Name of the person on the couch'); if (n && n.trim()) { CS.guests.push({ name: n.trim().slice(0, 20), likes: new Set() }); render(); } };
   };
+  // ---------- (18) weekly dub schedule poster ----------
+  let posterWeek = 0;   // 0 = this week, 1 = next week
+  const weekStart = off => { const d = new Date(); d.setHours(0, 0, 0, 0); const dow = (d.getDay() + 6) % 7; d.setDate(d.getDate() - dow + off * 7); return d.getTime(); };
+  function posterDays(off) {
+    const a = weekStart(off), days = [];
+    for (let i = 0; i < 7; i++) { const s = a + i * 86400e3, e = s + 86400e3; const eps = allSched().filter(x => x.air >= s && x.air < e && !(x.malId && kidHidden(x.malId))).sort((x, y) => x.air - y.air);
+      days.push({ s, eps }); }
+    return days;
+  }
+  const dayName = t => new Date(t).toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' });
+  const hm = t => new Date(t).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  V.poster = () => {
+    setTitle('Weekly dub poster'); loadFeed();
+    if (!feedData) { setView('<div class="hint">Loading the dub schedule…</div>'); return; }
+    const days = posterDays(posterWeek), n = days.reduce((s, d) => s + d.eps.length, 0);
+    let h = `<div class="chips" style="padding:6px 12px"><button class="chip ${posterWeek === 0 ? 'on' : ''}" data-pwk="0">This week</button><button class="chip ${posterWeek === 1 ? 'on' : ''}" data-pwk="1">Next week</button><span class="sp"></span><button class="chip" id="psave">${mi('share', 16)} Share / save poster</button></div>
+      <div class="sub" style="padding:0 14px">${n} English dub episode${n === 1 ? '' : 's'} · week of ${new Date(days[0].s).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}. The poster is a 1080×1350 image.</div>
+      <div class="poster" id="posterprev">${days.map(d => `<div class="pday"><div class="pdh">${esc(dayName(d.s))}</div>${d.eps.length ? d.eps.map(e => `<div class="pep"><span class="pt">${esc(hm(e.air))}</span><span class="grow ell">${esc(e.title)}${e.ep ? ` <span class="sub">Ep ${e.ep}</span>` : ''}</span><span class="sub ell psvc">${esc((e.services || []).map(s => norm(s.name)).filter((v, i, a) => a.indexOf(v) === i).join(', '))}</span></div>`).join('') : '<div class="sub" style="padding:2px 0">—</div>'}</div>`).join('')}</div>`;
+    setView(h);
+    view.querySelectorAll('[data-pwk]').forEach(b => b.onclick = () => { posterWeek = +b.dataset.pwk; render(); });
+    const s = $('#psave'); if (s) s.onclick = () => sharePoster(days);
+  };
+  async function sharePoster(days) {
+    const W = 1080, H = 1350, cv = document.createElement('canvas'); cv.width = W; cv.height = H; const g = cv.getContext('2d');
+    g.fillStyle = '#121216'; g.fillRect(0, 0, W, H); g.fillStyle = '#f47521'; g.fillRect(0, 0, W, 16);
+    g.fillStyle = '#fff'; g.font = 'bold 64px system-ui, sans-serif'; g.fillText('English dub schedule', 60, 100);
+    g.fillStyle = '#bbb'; g.font = '36px system-ui, sans-serif'; g.fillText(`Week of ${new Date(days[0].s).toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' })}`, 60, 150);
+    const top = 180, colW = (W - 80) / 2, rowGap = 8;
+    // two columns: Mon–Thu left, Fri–Sun right (balanced by episode count)
+    const counts = days.map(d => d.eps.length + 1.2); let best = 3, bd = 1e9;
+    for (let k = 2; k <= 5; k++) { const l = counts.slice(0, k).reduce((a, b) => a + b, 0), r = counts.slice(k).reduce((a, b) => a + b, 0); if (Math.abs(l - r) < bd) { bd = Math.abs(l - r); best = k; } }
+    const cols = [days.slice(0, best), days.slice(best)];
+    const maxLines = Math.max(...cols.map(c => c.reduce((a, d) => a + d.eps.length + 1.6, 0)));
+    const lh = Math.min(40, Math.floor((H - top - 70) / Math.max(1, maxLines)));
+    cols.forEach((col, ci) => {
+      let y = top; const x = 40 + ci * (colW + 10);
+      for (const d of col) {
+        y += lh * 1.2; g.fillStyle = '#f47521'; g.font = `bold ${Math.round(lh * 0.8)}px system-ui, sans-serif`; g.fillText(dayName(d.s), x, y);
+        if (!d.eps.length) { y += lh; g.fillStyle = '#666'; g.font = `${Math.round(lh * 0.65)}px system-ui, sans-serif`; g.fillText('—', x, y); }
+        for (const e of d.eps) {
+          y += lh; if (y > H - 60) return;
+          g.fillStyle = '#999'; g.font = `${Math.round(lh * 0.62)}px system-ui, sans-serif`; const t = hm(e.air); g.fillText(t, x, y);
+          const tx = x + 120; g.fillStyle = '#eee'; g.font = `${Math.round(lh * 0.68)}px system-ui, sans-serif`;
+          let title = e.title + (e.ep ? ` · Ep ${e.ep}` : ''); const maxW = colW - 130;
+          while (g.measureText(title).width > maxW && title.length > 4) title = title.slice(0, -2);
+          g.fillText(title + (title !== e.title + (e.ep ? ` · Ep ${e.ep}` : '') ? '…' : ''), tx, y);
+        }
+        y += rowGap;
+      }
+    });
+    g.fillStyle = '#777'; g.font = '28px system-ui, sans-serif'; g.fillText('Dub Tracker · animaine.github.io/dub-tracker-web · times in your time zone', 60, H - 36);
+    const blob = await new Promise(r => cv.toBlob(r, 'image/png'));
+    const file = new File([blob], `dub-schedule-${new Date(days[0].s).toISOString().slice(0, 10)}.png`, { type: 'image/png' });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file], title: 'Weekly dub schedule' }); return; } catch (e) { if (e.name === 'AbortError') return; } }
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = file.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  }
   return V;
 })();
