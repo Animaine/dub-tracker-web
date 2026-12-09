@@ -337,5 +337,44 @@ window.V793 = (() => {
       box.innerHTML = out.join('') || '<div class="sub">No watched episodes to recap.</div>';
     });
   };
+  // ---------- (13) hype meter ----------
+  let hypeData = null, hypeP = null;
+  const needHype = () => hypeP || (hypeP = fetch('data/hype.json').then(r => r.ok ? r.json() : null).catch(() => null).then(j => (hypeData = j && j.snaps ? j : { snaps: [] })));
+  function hypeScores() {
+    const snaps = hypeData.snaps || []; if (!snaps.length) return new Map();
+    const last = snaps[snaps.length - 1];
+    const base = snaps.length > 1 ? [...snaps].reverse().find(s => last.t - s.t >= 6 * 86400 && last.t - s.t <= 15 * 86400) || snaps[0] : null;
+    const ids = Object.keys(last.v);
+    const pops = ids.map(k => last.v[k][0]).sort((a, b) => a - b);
+    const pct = v => { let lo = 0, hi = pops.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (pops[mid] < v) lo = mid + 1; else hi = mid; } return pops.length > 1 ? lo / (pops.length - 1) : 0.5; };
+    const out = new Map();
+    for (const k of ids) {
+      const [p, tr, f] = last.v[k]; const popPct = pct(p);
+      let growth = null, days = 0;
+      if (base && base.v[k]) { const p0 = base.v[k][0]; days = Math.round((last.t - base.t) / 86400); if (p0 > 0) growth = (p - p0) / p0; }
+      // popularity share 0–70, growth 0–30 (growth of 3%+ over the window = full), trending adds up to 5
+      let score = popPct * 70;
+      if (growth != null) score += Math.max(0, Math.min(1, growth / 0.03)) * 30; else score += popPct * 10;
+      score += Math.min(5, tr / 20);
+      out.set(+k, { score: Math.round(Math.min(100, score)), pop: p, trending: tr, fav: f, popPct, growth, days });
+    }
+    return out;
+  }
+  const hypeLabel = s => s >= 80 ? 'On fire' : s >= 60 ? 'Hot' : s >= 40 ? 'Warm' : s >= 20 ? 'Mild' : 'Quiet';
+  V.hypeMeterHtml = h => `<span class="hype"><span class="hypebar"><i style="width:${h.score}%"></i></span><b>${hypeLabel(h.score)}</b> <span class="sub">${h.score}/100</span></span>`;
+  V.hype = () => {
+    setTitle('Hype meter'); loadFeed(); loadCatalog();
+    if (!feedData || !hypeData) { setView('<div class="hint">Loading…</div>'); Promise.all([needHype()]).then(() => { if (feedData) render(); }); return; }
+    const now = Date.now(), by = new Map();
+    for (const e of allSched()) { if (!e.malId || e.air < now || kidHidden(e.malId)) continue; const p = by.get(e.malId); if (!p || e.air < p.air) by.set(e.malId, { m: e.malId, air: e.air, ep: e.ep, title: e.title }); }
+    const sc = hypeScores(), snaps = hypeData.snaps || [];
+    const L = [...by.values()].map(x => Object.assign(x, { h: sc.get(x.m) })).sort((a, b) => ((b.h && b.h.score) || -1) - ((a.h && a.h.score) || -1) || a.air - b.air);
+    const base = snaps.length > 1 ? snaps[0] : null;
+    let h = `<div class="sub" style="padding:6px 14px">Upcoming English dubs ranked by hype: how popular the show is on AniList compared with the other upcoming dubs, plus how fast that popularity is growing. ${base ? `Growth compares ${esc(base.d)} with ${esc(snaps[snaps.length - 1].d)}.` : 'Only one daily snapshot so far, so growth isn\'t counted yet; the meter uses popularity and trending only.'}</div>`;
+    h += L.map(x => { const c = catalogData && catalogData.byMal[x.m];
+      return `<div class="row" data-go="#/show/${x.m}?k=${encodeURIComponent(keyForMal(x.m))}">${img(c && c.c, 'poster')}<div class="grow"><div class="t ell">${esc((c && c.t) || x.title)}</div><div class="sub">${x.ep === 1 ? 'Dub premiere' : x.ep ? 'Ep ' + x.ep : 'New dub'} · ${fmtWhen(x.air)}</div>
+        ${x.h ? `${V.hypeMeterHtml(x.h)}<div class="sub">${x.h.pop.toLocaleString()} on AniList lists${x.h.growth != null ? ` · ${x.h.growth >= 0 ? '+' : ''}${(x.h.growth * 100).toFixed(1)}% in ${x.h.days} day${x.h.days === 1 ? '' : 's'}` : ''}</div>` : '<div class="sub">No AniList numbers for this show yet.</div>'}</div></div>`; }).join('') || '<div class="hint">No upcoming dubs on the schedule.</div>';
+    setView(h); bindClicks(view);
+  };
   return V;
 })();

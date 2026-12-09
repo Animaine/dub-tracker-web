@@ -20,6 +20,8 @@ jobs:
       - run: pip install beautifulsoup4
       - run: python tools/build_feed.py
       - run: python tools/build_newdubs.py || echo 'newdubs step failed'
+      - name: Hype snapshots (data/hype.json; popularity/trending/favourites of upcoming dubs)
+        run: python tools/build_hype.py || echo 'hype step failed; keeping the previous file'
       - name: Franchise grouping (one entry per show; data/franchise.json)
         run: python tools/build_franchise.py || echo 'franchise step failed; keeping the previous file'
         env:
