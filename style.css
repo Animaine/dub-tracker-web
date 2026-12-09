@@ -310,3 +310,4 @@ img.avatar.sm { width: 28px; height: 28px; }
 .dubtag { font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 8px; background: rgba(76,175,80,.25); color: #9be29f; }
 .dubtag.mine { background: rgba(244,117,33,.25); color: var(--accent); }
 .svcb.wtw.dub { outline: 1px solid rgba(76,175,80,.5); }
+.subp .sv-keep { color: #ffb74d; font-weight: 700; } .subp .sv-soon { color: #ffd54f; font-weight: 700; } .subp .sv-ok { color: var(--green); font-weight: 700; }
