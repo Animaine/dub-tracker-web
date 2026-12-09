@@ -376,5 +376,100 @@ window.V793 = (() => {
         ${x.h ? `${V.hypeMeterHtml(x.h)}<div class="sub">${x.h.pop.toLocaleString()} on AniList lists${x.h.growth != null ? ` · ${x.h.growth >= 0 ? '+' : ''}${(x.h.growth * 100).toFixed(1)}% in ${x.h.days} day${x.h.days === 1 ? '' : 's'}` : ''}</div>` : '<div class="sub">No AniList numbers for this show yet.</div>'}</div></div>`; }).join('') || '<div class="hint">No upcoming dubs on the schedule.</div>';
     setView(h); bindClicks(view);
   };
+  // ---------- (14) episode ratings graph ----------
+  const tvCache = {};   // root -> {seasons: {n: [{n, r, name}]}}
+  const normShow = s => (s || '').toLowerCase().replace(/\(.*?\)/g, ' ').replace(/\b(season|part|the final chapters|cour)\b.*$/, ' ').replace(/[^a-z0-9]+/g, ' ').trim();
+  async function tvmazeShow(title, alt) {
+    for (const q of [title, alt].filter(Boolean)) {
+      try { const r = await fetchT('https://api.tvmaze.com/search/shows?q=' + encodeURIComponent(q), 8000); if (!r.ok) continue; const L = await r.json();
+        const nq = normShow(q);
+        const cands = L.map(x => x.show).filter(s => s && (normShow(s.name) === nq || normShow(s.name).startsWith(nq) || nq.startsWith(normShow(s.name))));
+        const hit = cands.find(s => s.type === 'Animation') || null;
+        if (hit) return hit; } catch (e) {}
+    }
+    return null;
+  }
+  async function tvmazeEpisodes(malId) {
+    const root = franRootOf(malId);
+    if (tvCache[root]) return tvCache[root];
+    try { const ls0 = JSON.parse(localStorage.getItem('dt.tvmaze') || '{}'); if (ls0[root] && Date.now() - ls0[root].t < 14 * 86400e3) return (tvCache[root] = ls0[root]); } catch (e) {}
+    const c = catalogData && catalogData.byMal[root] || catalogData && catalogData.byMal[malId];
+    const show = c ? await tvmazeShow(c.t, c.r) : null;
+    let res = { t: Date.now(), seasons: {}, none: !show };
+    if (show) {
+      try { const r = await fetchT(`https://api.tvmaze.com/shows/${show.id}/episodes`, 10000); const L = r.ok ? await r.json() : [];
+        for (const e of L) { if (e.type && e.type !== 'regular') continue; if (e.number == null) continue; (res.seasons[e.season] = res.seasons[e.season] || []).push({ n: e.number, r: e.rating && e.rating.average, name: e.name }); }
+      } catch (e) { res.none = true; }
+    }
+    tvCache[root] = res;
+    try { const ls0 = JSON.parse(localStorage.getItem('dt.tvmaze') || '{}'); ls0[root] = res; const ks = Object.keys(ls0); if (ks.length > 80) ks.sort((a, b) => ls0[a].t - ls0[b].t).slice(0, ks.length - 80).forEach(k => delete ls0[k]); localStorage.setItem('dt.tvmaze', JSON.stringify(ls0)); } catch (e) {}
+    return res;
+  }
+  // pick the TVmaze season that matches this MAL entry: by season index in the franchise, checked against episode counts
+  V.tvSlice = (tv, malId, count) => {
+    const seasons = Object.keys(tv.seasons).map(Number).sort((a, b) => a - b);
+    if (!seasons.length) return null;
+    const idx = Math.max(0, seasonsOf(malId).indexOf(malId));
+    const byIdx = tv.seasons[seasons[idx]];
+    if (byIdx && (!count || Math.abs(byIdx.length - count) <= 2)) return { eps: byIdx, how: seasons.length > 1 ? `TVmaze season ${seasons[idx]}` : 'TVmaze' };
+    if (count) { const fit = seasons.map(s => tv.seasons[s]).find(l => l.length === count); if (fit) return { eps: fit, how: 'TVmaze season matched by episode count' }; }
+    // split-cour / special numbering: walk the flat list by cumulative episode counts of earlier franchise seasons
+    const ss = seasonsOf(malId); let off = 0;
+    for (const m of ss) { if (m === malId) break; const c = catalogData && catalogData.byMal[m]; off += (c && c.e) || 0; }
+    const flat = seasons.flatMap(s => tv.seasons[s]);
+    if (count ? off + count <= flat.length + 2 : ss.length <= 1) return { eps: flat.slice(off, count ? off + count : undefined).map((e, i) => Object.assign({}, e, { n: i + 1 })), how: 'TVmaze episodes in broadcast order' };
+    if (seasons.length === 1) return { eps: flat, how: 'TVmaze' };
+    return null;
+  };
+  function stretches(pts) {   // best / slow stretches: windows of 3 with the highest / lowest average
+    const ok = pts.filter(p => p.r != null); if (ok.length < 4) return null;
+    let best = null, slow = null;
+    for (let i = 0; i + 2 < pts.length; i++) { const w = pts.slice(i, i + 3); if (w.some(p => p.r == null)) continue; const avg = w.reduce((a, p) => a + p.r, 0) / 3;
+      if (!best || avg > best.avg) best = { a: w[0].n, b: w[2].n, avg }; if (!slow || avg < slow.avg) slow = { a: w[0].n, b: w[2].n, avg }; }
+    return best && slow && best.a !== slow.a ? { best, slow } : null;
+  }
+  const egState = {};   // malId -> {loading, data, err}
+  V.egraphHtml = (malId, key, count) => {
+    const st = egState[malId];
+    if (!st || st.loading) return `<div class="panel egraph" data-key="egraph" data-egmal="${malId}" data-egkey="${esc(key)}"><b>Episode ratings</b><div class="sub">Loading TVmaze ratings…</div></div>`;
+    if (st.err) return `<div class="panel egraph" data-key="egraph" data-egmal="${malId}" data-egkey="${esc(key)}"><b>Episode ratings</b><div class="sub">${esc(st.err)}</div></div>`;
+    const pts = st.slice.eps.map(e => ({ n: e.n, r: e.r == null ? null : +e.r, name: e.name })).sort((a, b) => a.n - b.n);
+    const rated = pts.filter(p => p.r != null);
+    if (!rated.length) return `<div class="panel egraph" data-key="egraph" data-egmal="${malId}" data-egkey="${esc(key)}"><b>Episode ratings</b><div class="sub">TVmaze has this show but no episode ratings yet.</div></div>`;
+    const W = 330, H = 150, pl = 26, pr = 8, pt = 10, pb = 22;
+    const maxN = Math.max(count || 0, pts[pts.length - 1].n);
+    const lo = Math.max(0, Math.floor(Math.min(...rated.map(p => p.r)) - 0.5)), hi = Math.min(10, Math.ceil(Math.max(...rated.map(p => p.r)) + 0.3));
+    const x = n => pl + (maxN <= 1 ? 0 : (n - 1) / (maxN - 1) * (W - pl - pr));
+    const y = r => pt + (1 - (r - lo) / Math.max(0.1, hi - lo)) * (H - pt - pb);
+    let path = '', pen = false;
+    for (const p of pts) { if (p.r == null) { pen = false; continue; } path += (pen ? 'L' : 'M') + x(p.n).toFixed(1) + ' ' + y(p.r).toFixed(1) + ' '; pen = true; }
+    const grid = [lo, (lo + hi) / 2, hi].map(v => `<line x1="${pl}" x2="${W - pr}" y1="${y(v)}" y2="${y(v)}" stroke="#33333b"/><text x="${pl - 4}" y="${y(v) + 3}" text-anchor="end" font-size="9" fill="#888">${v.toFixed(1)}</text>`).join('');
+    const dots = pts.filter(p => p.r != null).map(p => { const w = watchedSet.has(key + '#' + p.n);
+      return `<circle cx="${x(p.n).toFixed(1)}" cy="${y(p.r).toFixed(1)}" r="${maxN > 60 ? 2.5 : 4}" fill="${w ? '#66bb6a' : '#f47521'}" data-egpt="${p.n}" style="cursor:pointer"><title>Episode ${p.n}: ${p.r.toFixed(1)}</title></circle>`; }).join('');
+    const xl = [1, Math.round(maxN / 2), maxN].map(n => `<text x="${x(n)}" y="${H - 6}" text-anchor="middle" font-size="9" fill="#888">${n}</text>`).join('');
+    const s = stretches(pts);
+    const total = count || pts.length;
+    return `<div class="panel egraph" data-key="egraph" data-egmal="${malId}" data-egkey="${esc(key)}"><b>Episode ratings</b> <span class="sub">${esc(st.slice.how)} · viewers' ratings out of 10</span>
+      <svg viewBox="0 0 ${W} ${H}" width="100%" style="display:block;margin-top:4px" role="img" aria-label="Episode ratings graph">${grid}<path d="${path}" fill="none" stroke="#f47521" stroke-width="2"/>${dots}${xl}</svg>
+      <div class="sub">Ratings for ${rated.length} of ${total} episodes${rated.length < total ? ' (the rest have no TVmaze rating)' : ''}. <span style="color:#66bb6a">●</span> watched · <span style="color:#f47521">●</span> not watched. Tap a point to open that episode.</div>
+      ${s ? `<div class="sub">Best stretch: episodes ${s.best.a}–${s.best.b} (avg ${s.best.avg.toFixed(1)}) · Slowest stretch: episodes ${s.slow.a}–${s.slow.b} (avg ${s.slow.avg.toFixed(1)})</div>` : ''}</div>`;
+  };
+  V.loadEgraph = async (malId, count) => {
+    if (egState[malId] && !egState[malId].loading) return;
+    egState[malId] = { loading: true };
+    try { await Promise.resolve(loadCatalog()); const tv = await tvmazeEpisodes(malId);
+      if (tv.none) { egState[malId] = { err: 'No TVmaze page found for this show, so there are no episode ratings to show.' }; return; }
+      const slice = V.tvSlice(tv, malId, count);
+      egState[malId] = slice ? { slice } : { err: "Couldn't match this season to TVmaze's season list, so no graph is shown." };
+    } catch (e) { egState[malId] = { err: 'TVmaze ratings unavailable right now.' }; }
+  };
+  V.egraphTap = (malId, key, title) => n => { if (typeof episodeInfo === 'function') episodeInfo(malId, key, n, title); };
+  let egDel = false;
+  V.bindEgraph = (malId, key, title) => {
+    if (egDel) return; egDel = true;
+    document.addEventListener('click', e => { const c = e.target.closest('[data-egpt]'); if (!c) return; e.preventDefault(); e.stopPropagation();
+      const box = c.closest('[data-egmal]'); const m = box ? +box.dataset.egmal : malId, k = box ? box.dataset.egkey : key;
+      if (typeof episodeInfo === 'function') episodeInfo(m, k, +c.dataset.egpt, ''); }, true);
+  };
   return V;
 })();
