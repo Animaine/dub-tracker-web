@@ -502,5 +502,26 @@ window.V793 = (() => {
       ${notes.map(n => `<div class="sub">• ${esc(n)}</div>`).join('')}
       <div class="sub" style="padding-top:4px">Based on ${pts.length} of ${total} episodes with a TVmaze rating${pts.length < total ? ' (others have none)' : ''}. These are other viewers' ratings, not reviews.</div></div>`;
   };
+  // ---------- (16) time-to-finish at recent pace ----------
+  const PACE_DAYS = 28;
+  V.pace = key => {   // episodes of this show marked watched in the last 28 days -> per day (and per week)
+    const L = ls.get('dt.wlog', {}), from = Date.now() - PACE_DAYS * 86400e3; let n = 0, first = 0;
+    for (const [ek, t] of Object.entries(L)) { if (ek.slice(0, ek.lastIndexOf('#')) !== key || !watchedSet.has(ek)) continue; if (t >= from) { n++; if (!first || t < first) first = t; } }
+    // span: from the first logged episode in the window (but at least 7 days) so one busy evening doesn't look like a daily habit
+    const span = Math.max(7, first ? (Date.now() - first) / 86400e3 : PACE_DAYS);
+    return { n, perDay: n / Math.min(PACE_DAYS, span) };
+  };
+  V.ttfText = (key, left, count) => {
+    if (!count) return '';
+    if (left <= 0) return 'All aired episodes watched.';
+    const p = V.pace(key);
+    if (!p.n) return `${left} episode${left === 1 ? '' : 's'} left · no episodes of this show marked watched in the last ${PACE_DAYS} days, so there's no recent pace to estimate from.`;
+    const days = Math.ceil(left / p.perDay);
+    const perWeek = p.perDay * 7;
+    const when = new Date(Date.now() + days * 86400e3);
+    const dur = days < 14 ? `${days} day${days === 1 ? '' : 's'}` : days < 70 ? `${Math.round(days / 7)} weeks` : `${Math.round(days / 30.4)} months`;
+    return `${left} episode${left === 1 ? '' : 's'} left · at your recent pace (${perWeek >= 1 ? perWeek.toFixed(perWeek < 10 ? 1 : 0) : perWeek.toFixed(1)} a week) about ${dur}, around ${when.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`;
+  };
+  V.ttfShowHtml = (key, left, count) => { const t = V.ttfText(key, left, count); return t ? `<div class="panel ttf" data-key="ttf"><b>${mi('schedule', 16)} Time to finish</b><div class="sub">${esc(t)}</div></div>` : ''; };
   return V;
 })();
