@@ -20,3 +20,8 @@ if (unused.length) console.log('FAIL: switch never checked in code:', unused.joi
 if (dup.length) console.log('FAIL: duplicate ids:', dup.join(', '));
 if (missing.length || unused.length || dup.length) process.exit(1);
 console.log('PASS: every feature has a switch and every switch is used');
+// Help entries must be flat [title, text] pairs (a nested insert once broke this)
+const hl = app.split('\n').find(l => l.startsWith('const HELP = '));
+const HELP = eval(hl.replace('const HELP = ', '(').replace(/;\s*$/, ')'));
+if (!HELP.every(h => Array.isArray(h) && h.length === 2 && typeof h[0] === 'string' && typeof h[1] === 'string')) { console.log('FAIL: HELP has a malformed entry'); process.exit(1); }
+console.log(`PASS: ${HELP.length} help entries well-formed`);
