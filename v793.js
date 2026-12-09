@@ -224,5 +224,78 @@ window.V793 = (() => {
     if (navigator.canShare && navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file], title: `${seasonName(id)} report card` }); return; } catch (e) { if (e.name === 'AbortError') return; } }
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = file.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
   }
+  // ---------- (11) Netflix import ----------
+  function csvRows(t) {
+    const rows = []; let row = [], f = '', q = false;
+    t = t.replace(/^\uFEFF/, '');
+    for (let i = 0; i < t.length; i++) { const ch = t[i];
+      if (q) { if (ch === '"') { if (t[i + 1] === '"') { f += '"'; i++; } else q = false; } else f += ch; }
+      else if (ch === '"') q = true;
+      else if (ch === ',') { row.push(f); f = ''; }
+      else if (ch === '\n' || ch === '\r') { if (ch === '\r' && t[i + 1] === '\n') i++; row.push(f); rows.push(row); row = []; f = ''; }
+      else f += ch; }
+    if (f || row.length) { row.push(f); rows.push(row); }
+    return rows.filter(r => r.some(x => x.trim()));
+  }
+  function splitTitle(s) {   // "Series: Season 2: Episode name" → {series, season, episode-ish}
+    const parts = s.split(': ').map(x => x.trim()).filter(Boolean);
+    if (parts.length <= 1) return { series: s.trim(), season: 0, hasEp: false };
+    let season = 0, idx = -1;
+    parts.forEach((p, i) => { if (i === 0) return; const m = p.match(/^(?:Season|Part|Cour)\s*(\d{1,2})$/i) || p.match(/^(?:Season|Part)\s+[IVX]+$/i); if (m && idx < 0) { idx = i; season = m[1] ? +m[1] : 0; } });
+    if (idx > 0) return { series: parts.slice(0, idx).join(': '), season, hasEp: parts.length > idx + 1 };
+    // no "Season N": could be "Series: Episode title" or a movie
+    return { series: parts[0], season: 0, hasEp: parts.length >= 2, parts };
+  }
+  const nfState = { G: [], miss: new Map(), other: 0, rows: 0, src: '' };
+  V.netflixFile = async file => {
+    if (file.size > 30e6) { toast('That file is too big'); return; }
+    const t = await file.text(); const rows = csvRows(t);
+    if (!rows.length) { toast('That file is empty'); return; }
+    const head = rows[0].map(x => x.trim().toLowerCase()); let ti = head.indexOf('title');
+    const body = ti >= 0 ? rows.slice(1) : rows; if (ti < 0) ti = 0;
+    await Promise.resolve(loadCatalog());
+    if (!catalogData) { toast('Show list not loaded yet; try again in a moment'); return; }
+    const match = window.V78 && V78._match;
+    const by = new Map(), miss = new Map(); let other = 0;
+    for (const r of body) {
+      const title = (r[ti] || '').trim(); if (!title) continue;
+      const p = splitTitle(title);
+      // try full title first (movies), then the series part
+      let c = match ? (match(title, 0) || null) : null;
+      if (!c || normT(c.t) !== normT(title)) { const c2 = match ? match(p.series, p.season) : null; if (c2) c = c2; }
+      if (!c) { other++; continue; }
+      // require a reasonable match: the catalog title must share the series name
+      const a = normT(p.series), b = normT(c.t), b2 = normT(c.r || ''), full = normT(title);
+      // also accept when the whole Netflix title is the show (movies like "Demon Slayer: Kimetsu no Yaiba")
+      if (a.length < 3 || !((b.includes(a) || a.includes(b) || b2.includes(a) || a.includes(b2)) || (full && (b === full || b2 === full)))) { other++; continue; }
+      const g = by.get(c.m) || { c, series: p.series, season: p.season, n: 0, eps: new Set(), on: true, titles: new Set() };
+      g.n++; g.titles.add(title);
+      // episode number: "Episode 5" in the last part
+      const last = title.split(': ').pop(); const em = last.match(/^(?:Episode|Ep\.?|E)\s*(\d{1,4})\b/i); if (em) g.eps.add(+em[1]);
+      by.set(c.m, g);
+    }
+    nfState.G = [...by.values()].sort((a, b) => b.n - a.n); nfState.other = other; nfState.rows = body.length; nfState.src = file.name;
+    reviewNF();
+  };
+  const normT = s => (s || '').toLowerCase().replace(/\(.*?\)/g, ' ').replace(/[^a-z0-9]+/g, ' ').trim();
+  function reviewNF() {
+    const d = $('#dlg'), G = nfState.G;
+    d.innerHTML = `<div class="dlg-in"><h3>Netflix history</h3>
+      <div class="sub">${esc(nfState.src)}: ${nfState.rows} rows. Matched ${G.length} anime show${G.length === 1 ? '' : 's'}${nfState.other ? `; ${nfState.other} rows didn't match an anime in our list (other Netflix shows and movies are skipped)` : ''}. Netflix doesn't list episode numbers for most titles, so each checked show is added to your lists, and only episodes with a number in the title are marked watched. Uncheck anything that's wrong.</div>
+      <div style="max-height:44vh;overflow:auto;margin-top:8px">${G.map((g, i) => { const key = keyForMal(g.c.m), li = data.library[key], sn = seasonNo(g.c.m);
+        return `<label class="row" style="padding:6px 0;cursor:pointer"><input type="checkbox" data-nfg="${i}" ${g.on ? 'checked' : ''}><div class="grow"><div class="t">${esc(showName(g.c.m) || g.c.t)}${sn ? ' · Season ' + sn : ''}</div><div class="sub">Netflix: ${esc([...g.titles][0])}${g.titles.size > 1 ? ` +${g.titles.size - 1} more` : ''} · ${g.n} play${g.n === 1 ? '' : 's'}${g.eps.size ? ` · ${g.eps.size} numbered ep` : ''}${li && li.status ? ' · already in your lists' : ''}</div></div></label>`; }).join('') || '<div class="hint">No anime from our list found in this file.</div>'}</div>
+      <div style="display:flex;gap:8px;margin-top:12px"><button class="primary" id="nfimp" ${G.some(g => g.on) ? '' : 'disabled'}>Mark watched</button><button id="nfx">Cancel</button></div></div>`;
+    d.hidden = false; $('#nfx').onclick = () => d.hidden = true;
+    d.querySelectorAll('[data-nfg]').forEach(cb => cb.onchange = () => { G[+cb.dataset.nfg].on = cb.checked; $('#nfimp').disabled = !G.some(g => g.on); });
+    $('#nfimp').onclick = () => {
+      let added = 0, eps = 0;
+      for (const g of G) { if (!g.on) continue; const key = keyForMal(g.c.m), cur = data.library[key];
+        const all = g.c.e && g.eps.size >= g.c.e;
+        if (!cur || !cur.status) { update(key, String(g.c.t).slice(0, 200), g.c.m, x => { x.status = all ? ST.WATCHED : ST.WATCHING; }); added++; }
+        for (const n of g.eps) if (n > 0 && n <= 3000 && !watchedSet.has(key + '#' + n)) { watchedSet.add(key + '#' + n); eps++; }
+      }
+      data.watched = [...watchedSet]; save(); d.hidden = true; render(); toast(`Netflix: ${added} shows added, ${eps} numbered episodes marked watched`);
+    };
+  }
   return V;
 })();
