@@ -117,5 +117,39 @@ window.V793 = (() => {
     root.addEventListener('click', e => { const b = e.target.closest('[data-womode]'); if (!b) return; e.stopPropagation(); if (b.disabled) return; woMode[+b.dataset.woroot] = b.dataset.womode; render(); });
   };
   V.loadOrder = () => Promise.all([franP, Promise.resolve(loadCatalog()), needWo()]);
+  // ---------- (5) Keep going in the manga ----------
+  const OFFICIAL = ['Viz Media', 'VIZ Media', 'Manga Plus', 'MANGA Plus', 'Shonen Jump', 'Kodansha USA', 'K MANGA', 'Yen Press', 'Seven Seas', 'Comikey', 'BookWalker', 'BOOK☆WALKER', 'Azuki', 'Crunchyroll Manga', 'J-Novel Club', 'Square Enix Manga', 'Denpa', 'Vertical', 'Official Site', 'Pocket Magazine', 'MangaPlaza', 'INKR'];
+  const dedupeLinks = ls => { const seen = new Set(), out = []; for (const l of ls) { const k = l.site === 'Official Site' ? l.site + l.url : l.site; if (seen.has(k)) continue; seen.add(k); out.push({ site: l.site, url: l.url }); } return out.slice(0, 6); };
+  const mangaCache = {};   // malId -> result (memory only)
+  async function fetchManga(malId) {
+    if (mangaCache[malId]) return mangaCache[malId];
+    try { const ls = JSON.parse(localStorage.getItem('dt.manga') || '{}'); if (ls[malId] && Date.now() - ls[malId].t < 30 * 86400e3) return (mangaCache[malId] = ls[malId]); } catch (e) {}
+    const d = await anilist('query($m:Int){Media(idMal:$m,type:ANIME){source status relations{edges{relationType node{type format title{romaji english} chapters volumes status siteUrl externalLinks{site url}}}}}}', { m: malId });
+    const md = d.Media, rel = (md && md.relations && md.relations.edges) || [];
+    const src = rel.filter(e => e.relationType === 'ADAPTATION' && e.node.type === 'MANGA').map(e => e.node);
+    src.sort((a, b) => (a.format === 'NOVEL') - (b.format === 'NOVEL'));
+    const r = { t: Date.now(), source: md && md.source, animeStatus: md && md.status, manga: src.slice(0, 1).map(n => ({ title: (n.title && (n.title.english || n.title.romaji)) || 'Manga', format: n.format, chapters: n.chapters, volumes: n.volumes, status: n.status, siteUrl: n.siteUrl,
+      links: dedupeLinks((n.externalLinks || []).filter(l => OFFICIAL.includes(l.site))) })) };
+    mangaCache[malId] = r;
+    try { const ls = JSON.parse(localStorage.getItem('dt.manga') || '{}'); ls[malId] = r; const ks = Object.keys(ls); if (ks.length > 200) ks.sort((a, b) => ls[a].t - ls[b].t).slice(0, ks.length - 200).forEach(k => delete ls[k]); localStorage.setItem('dt.manga', JSON.stringify(ls)); } catch (e) {}
+    return r;
+  }
+  V.mangaHtml = malId => {
+    const r = mangaCache[malId];
+    if (!r) return `<div class="panel manga" data-key="manga"><b>Keep going in the manga</b><div class="sub">Checking the source manga…</div></div>`;
+    if (!r.manga.length) {
+      const why = r.source && r.source !== 'MANGA' && r.source !== 'LIGHT_NOVEL' ? `AniList lists this anime's source as “${esc(r.source.toLowerCase().replace('_', ' '))}”, not a manga.` : 'AniList doesn\'t link a source manga for this anime.';
+      return `<div class="panel manga" data-key="manga"><b>Keep going in the manga</b><div class="sub">${why}</div></div>`;
+    }
+    const endTxt = r.animeStatus === 'FINISHED' ? 'The anime has finished' : r.animeStatus === 'RELEASING' ? 'The anime is still airing' : 'The anime';
+    return `<div class="panel manga" data-key="manga"><b>Keep going in the manga</b>${r.manga.map(mg => {
+      const fmt = { MANGA: 'Manga', NOVEL: 'Light novel', ONE_SHOT: 'One-shot', MANHWA: 'Manhwa', MANHUA: 'Manhua' }[mg.format] || 'Manga';
+      return `<div style="padding-top:6px"><div class="t">${esc(mg.title)} <span class="sub">${fmt}${mg.status ? ' · ' + esc(mg.status.toLowerCase().replace('_', ' ')) : ''}${mg.chapters ? ' · ' + mg.chapters + ' chapters' : ''}${mg.volumes ? ' · ' + mg.volumes + ' volumes' : ''}</span></div>
+        <div class="sub">${endTxt}. We don't know which chapter or volume the anime reached, so check the chapter list before you start.</div>
+        <div class="chips" style="padding:4px 0">${mg.links.map(l => `<a class="chip" href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.site)} ↗</a>`).join('')}${mg.siteUrl ? `<a class="chip" href="${esc(mg.siteUrl)}" target="_blank" rel="noopener">AniList ↗</a>` : ''}</div>
+        ${mg.links.length ? '' : '<div class="sub">No official English reading link is listed for this manga.</div>'}</div>`; }).join('')}</div>`;
+  };
+  V.loadManga = malId => fetchManga(malId);
+  V.mangaReady = malId => !!mangaCache[malId];
   return V;
 })();
