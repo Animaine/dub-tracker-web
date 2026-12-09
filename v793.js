@@ -297,5 +297,45 @@ window.V793 = (() => {
       data.watched = [...watchedSet]; save(); d.hidden = true; render(); toast(`Netflix: ${added} shows added, ${eps} numbered episodes marked watched`);
     };
   }
+  // ---------- (12) spoiler-safe episode summaries + "Previously on…" ----------
+  const synCache = {};   // mal#n -> synopsis | '' (memory; localStorage dt.epsyn for 60 days)
+  async function epSynopsis(malId, n) {
+    const k = malId + '#' + n; if (k in synCache) return synCache[k];
+    try { const ls0 = JSON.parse(localStorage.getItem('dt.epsyn') || '{}'); if (ls0[k] && Date.now() - ls0[k][1] < 60 * 86400e3) return (synCache[k] = ls0[k][0]); } catch (e) {}
+    let s = '';
+    try { const j = await (await fetchT(`https://api.jikan.moe/v4/anime/${malId}/episodes/${n}`)).json(); s = (j.data && j.data.synopsis) || ''; } catch (e) { return null; }
+    synCache[k] = s;
+    try { const ls0 = JSON.parse(localStorage.getItem('dt.epsyn') || '{}'); ls0[k] = [s, Date.now()]; const ks = Object.keys(ls0); if (ks.length > 600) ks.sort((a, b) => ls0[a][1] - ls0[b][1]).slice(0, ks.length - 600).forEach(x => delete ls0[x]); localStorage.setItem('dt.epsyn', JSON.stringify(ls0)); } catch (e) {}
+    return s;
+  }
+  const epsumOn = () => feat('epsum');
+  V.safeSummary = (malId, key, n) => !epsumOn() || watchedSet.has(key + '#' + n);
+  // last time you marked an episode of this show watched (from the watch log)
+  V.lastWatched = key => { const L = ls.get('dt.wlog', {}); let t = 0, last = 0; for (const [ek, at] of Object.entries(L)) if (ek.slice(0, ek.lastIndexOf('#')) === key) { if (at > t) t = at; const n = +ek.slice(ek.lastIndexOf('#') + 1); if (watchedSet.has(ek) && n > last) last = n; } return { t, last }; };
+  V.prevOnHtml = (malId, key) => {
+    if (!epsumOn() || !malId) return '';
+    const { t, last } = V.lastWatched(key); if (!t || !last) return '';
+    const days = Math.floor((Date.now() - t) / 86400e3); if (days < 14) return '';
+    return `<div class="panel prevon" data-key="prevon"><div class="row" style="padding:0;gap:8px"><b class="grow">Previously on…</b><span class="sub">${days} days since you last watched</span></div>
+      <div class="sub">A recap of the last episodes you watched (episodes ${Math.max(1, last - 2)}–${last}). Only episodes you've watched are shown, so there are no spoilers.</div>
+      <div id="prevbody" style="padding-top:4px"><button class="chip" data-prevload="${malId}" data-prevkey="${esc(key)}" data-prevlast="${last}">${mi('history', 16)} Show recap</button></div></div>`;
+  };
+  let prevDel = false;
+  V.bindPrev = root => {
+    if (prevDel) return; prevDel = true;
+    root.addEventListener('click', async e => {
+      const b = e.target.closest('[data-prevload]'); if (!b) return;
+      e.preventDefault(); e.stopPropagation();
+      const malId = +b.dataset.prevload, key = b.dataset.prevkey, last = +b.dataset.prevlast;
+      let box = b.closest('#prevbody') || b.parentElement;
+      const nums = [last - 2, last - 1, last].filter(n => n >= 1 && watchedSet.has(key + '#' + n));
+      box.innerHTML = '<div class="sub">Loading recap…</div>';
+      const out = [];
+      for (const n of nums) { const s = await epSynopsis(malId, n); out.push(`<div style="padding-top:6px"><b>Episode ${n}</b>${typeof epTitle !== 'undefined' && epTitle[n] ? ': ' + esc(epTitle[n]) : ''}<div class="sub" style="white-space:pre-line">${s == null ? 'Summary unavailable right now.' : s ? esc(s) : 'No summary available for this episode.'}</div></div>`); }
+      if (!box.isConnected) box = document.querySelector('#v793po #prevbody') || box;
+      if (!box.isConnected) return;
+      box.innerHTML = out.join('') || '<div class="sub">No watched episodes to recap.</div>';
+    });
+  };
   return V;
 })();
