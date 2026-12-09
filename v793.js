@@ -523,5 +523,67 @@ window.V793 = (() => {
     return `${left} episode${left === 1 ? '' : 's'} left · at your recent pace (${perWeek >= 1 ? perWeek.toFixed(perWeek < 10 ? 1 : 0) : perWeek.toFixed(1)} a week) about ${dur}, around ${when.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`;
   };
   V.ttfShowHtml = (key, left, count) => { const t = V.ttfText(key, left, count); return t ? `<div class="panel ttf" data-key="ttf"><b>${mi('schedule', 16)} Time to finish</b><div class="sub">${esc(t)}</div></div>` : ''; };
+  // ---------- (17) couch mode ----------
+  const CS = { fam: new Set(), guests: [] };   // guests: [{name, likes:Set}]
+  const GENRES_C = ['Action', 'Adventure', 'Comedy', 'Drama', 'Fantasy', 'Horror', 'Mystery', 'Romance', 'Sci-Fi', 'Slice of Life', 'Sports', 'Supernatural', 'Thriller', 'Mecha', 'Music'];
+  const famMembers = () => (window.V78 && V78.members) ? V78.members() : [];
+  function myGenreW() {
+    const gw = {};
+    for (const v of Object.values(favLib())) { if (!v.malId || v.status === ST.NOT_FOR_ME) continue;
+      const wt = (v.fav ? 3 : 0) + (v.status === ST.WATCHED ? 2 : v.status === ST.WATCHING ? 2 : 1) + (ratingOfKey(keyForMal(v.malId)) || 3) - 3;
+      for (const g of genresOf(v.malId)) gw[g] = (gw[g] || 0) + wt; }
+    const tot = Object.values(gw).reduce((a, b) => a + Math.max(b, 0), 0) || 1; for (const g in gw) gw[g] = Math.max(gw[g], 0) / tot;
+    return gw;
+  }
+  function famGenreW(mb) {
+    const gw = {}; const add = (rows, wt) => { for (const r of rows || []) for (const g of genresOf(r.m)) gw[g] = (gw[g] || 0) + wt; };
+    add(mb.j.favorites, 3); add(mb.j.watched, 2); add(mb.j.watching, 2); add(mb.j.plan, 1);
+    const tot = Object.values(gw).reduce((a, b) => a + b, 0) || 1; for (const g in gw) gw[g] /= tot;
+    return gw;
+  }
+  const guestGenreW = gs => { const gw = {}; for (const g of gs.likes) gw[g] = 1 / Math.max(1, gs.likes.size); return gw; };
+  const seenSet = rows => new Set((rows || []).map(r => rootOf(r.m)));
+  V.couch = () => {
+    setTitle('Couch mode'); loadCatalog();
+    if (!catalogData) { setView('<div class="hint">Loading shows…</div>'); Promise.resolve(loadCatalog()).then(render); return; }
+    if (feat('family') && window.V78 && V78.refreshFamily) V78.refreshFamily();
+    const fams = famMembers();
+    const people = [{ id: 'me', name: 'You', gw: myGenreW(), seen: new Set(Object.values(data.library).filter(v => v.malId && v.status).map(v => rootOf(v.malId))) }];
+    for (const k of Object.keys(data.library)) { const v = data.library[k]; if (v.malId && watchedCount(k)) people[0].seen.add(rootOf(v.malId)); }
+    for (const mb of fams) { if (!CS.fam.has(mb.u)) continue; const seen = new Set([...seenSet(mb.j.watching), ...seenSet(mb.j.watched), ...seenSet(mb.j.favorites), ...seenSet(mb.j.plan)]);
+      people.push({ id: mb.u, name: (mb.j.emoji ? mb.j.emoji + ' ' : '') + mb.j.name, gw: famGenreW(mb), seen }); }
+    CS.guests.forEach((g, i) => people.push({ id: 'g' + i, name: g.name, gw: guestGenreW(g), seen: new Set(), guest: i }));
+    for (const p of people) if (!Object.keys(p.gw).length) { p.gw = { _popular: 1 }; p.noTaste = true; }
+    const out = [];
+    for (const c of catalogData.items) {
+      if (!c.g || kidHidden(c.m) || c.g.includes('Hentai')) continue;
+      if (/season|part \d|2nd|3rd|\bII\b|movie/i.test(c.t) && c.f !== 'MOVIE') continue;
+      const r = rootOf(c.m); if (people.some(p => p.seen.has(r))) continue;
+      const fits = people.map(p => p.noTaste ? Math.min(1, Math.log10((c.p || 10) + 10) / 6) : c.g.reduce((n, g) => n + (p.gw[g] || 0), 0));
+      const minFit = Math.min(...fits); if (minFit <= 0) continue;
+      out.push({ c, fit: minFit, avg: fits.reduce((a, b) => a + b, 0) / fits.length, fits });
+    }
+    out.sort((a, b) => b.fit - a.fit || b.avg - a.avg || (b.c.p || 0) - (a.c.p || 0));
+    const seenT = new Set(), L = [];
+    for (const x of out) { const k = (x.c.t || '').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 18); if (seenT.has(k)) continue; seenT.add(k); L.push(x); if (L.length >= 20) break; }
+    let h = `<div class="sub" style="padding:6px 14px">Pick who's on the couch (2–3 people). Results are shows that nobody picked has in their lists and that fit everyone's taste (a show scores by the person it fits least).</div>
+      <div class="panel"><b>Who's watching?</b>
+        <div class="chips" style="padding:6px 0"><span class="chip on">You</span>${fams.map(mb => `<button class="chip ${CS.fam.has(mb.u) ? 'on' : ''}" data-couchfam="${esc(mb.u)}">${esc((mb.j.emoji ? mb.j.emoji + ' ' : '') + mb.j.name)}</button>`).join('')}
+        ${CS.guests.map((g, i) => `<button class="chip on" data-couchdel="${i}" title="Remove">${esc(g.name)} ✕</button>`).join('')}
+        ${people.length < 3 ? `<button class="chip" id="couchadd">+ Add someone</button>` : ''}</div>
+        ${!fams.length ? `<div class="sub">${feat('family') ? 'No family members linked yet (Settings → Family). You can add someone manually.' : 'Family hub is off, so add people manually.'}</div>` : ''}
+        ${people.filter(p => p.noTaste).map(p => `<div class="sub">${esc(p.name)}: no taste data yet, so popular shows are used for ${p.id === 'me' ? 'you' : 'them'}.</div>`).join('')}
+    ${CS.guests.map((g, i) => `<div style="padding-top:6px"><div class="sub">${esc(g.name)} likes:</div><div class="chips" style="padding:4px 0">${GENRES_C.map(gn => `<button class="chip ${g.likes.has(gn) ? 'on' : ''}" data-couchg="${i}" data-genre="${esc(gn)}">${esc(gn)}</button>`).join('')}</div></div>`).join('')}
+      </div>`;
+    if (people.length < 2) h += '<div class="hint">Add at least one more person.</div>';
+    else h += `<div class="section-h" style="cursor:default"><h2 style="font-size:17px">Shows none of you have seen</h2><span class="sub">${people.map(p => esc(p.name)).join(' · ')}</span></div>` + (L.map(x => `<div class="row" data-go="#/show/${x.c.m}?k=${encodeURIComponent(keyForMal(x.c.m))}">${img(x.c.c, 'poster')}<div class="grow"><div class="t ell">${esc(x.c.t)}</div>
+        <div class="sub ell">${esc((x.c.g || []).slice(0, 3).join(', '))}${x.c.e ? ' · ' + x.c.e + ' ep' : ''}</div>
+        <div class="sub">Fits: ${people.map((p, i) => `${esc(p.name)} ${Math.round(Math.min(1, x.fits[i] * 3) * 100)}%`).join(' · ')}</div></div></div>`).join('') || '<div class="hint">No shows fit everyone\'s taste among the ones none of you have seen. Try fewer people or different genres.</div>');
+    setView(h);
+    view.querySelectorAll('[data-couchfam]').forEach(b => b.onclick = () => { const u = b.dataset.couchfam; if (CS.fam.has(u)) CS.fam.delete(u); else if (people.length < 3) CS.fam.add(u); else toast('Couch mode is for up to 3 people'); render(); });
+    view.querySelectorAll('[data-couchdel]').forEach(b => b.onclick = () => { CS.guests.splice(+b.dataset.couchdel, 1); render(); });
+    view.querySelectorAll('[data-couchg]').forEach(b => b.onclick = () => { const g = CS.guests[+b.dataset.couchg], gn = b.dataset.genre; if (g.likes.has(gn)) g.likes.delete(gn); else g.likes.add(gn); render(); });
+    const add = $('#couchadd'); if (add) add.onclick = () => { const n = prompt('Name of the person on the couch'); if (n && n.trim()) { CS.guests.push({ name: n.trim().slice(0, 20), likes: new Set() }); render(); } };
+  };
   return V;
 })();
