@@ -471,5 +471,36 @@ window.V793 = (() => {
       const box = c.closest('[data-egmal]'); const m = box ? +box.dataset.egmal : malId, k = box ? box.dataset.egkey : key;
       if (typeof episodeInfo === 'function') episodeInfo(m, k, +c.dataset.egpt, ''); }, true);
   };
+  // ---------- (15) "Worth it?" check ----------
+  const wiState = {};   // malId -> true once loaded (reuses TVmaze cache from 14)
+  V.worthHtml = (malId, key) => {
+    const tv = tvCache[franRootOf(malId)];
+    if (!tv) return `<div class="panel worth" data-key="worth"><b>Worth it?</b><div class="sub">Checking episode ratings…</div></div>`;
+    if (tv.none) return `<div class="panel worth" data-key="worth"><b>Worth it?</b><div class="sub">No TVmaze episode ratings for this show, so there's nothing to judge from.</div></div>`;
+    const count = (catalogData && catalogData.byMal[malId] && catalogData.byMal[malId].e) || 0;
+    const slice = V.tvSlice(tv, malId, count);
+    const pts = slice ? slice.eps.filter(e => e.r != null).map(e => ({ n: e.n, r: +e.r })).sort((a, b) => a.n - b.n) : [];
+    if (pts.length < 4) return `<div class="panel worth" data-key="worth"><b>Worth it?</b><div class="sub">${slice ? `Only ${pts.length} episode${pts.length === 1 ? ' has' : 's have'} a TVmaze rating` : "Couldn't match this season to TVmaze"} — too few to judge.</div></div>`;
+    const total = count || pts[pts.length - 1].n;
+    const avg = a => a.reduce((s, p) => s + p.r, 0) / a.length;
+    const k = Math.max(2, Math.round(pts.length / 3));
+    const first = pts.slice(0, k), last = pts.slice(-k), mid = pts.slice(k, -k);
+    const fa = avg(first), la = avg(last), ma = mid.length ? avg(mid) : (fa + la) / 2, all = avg(pts);
+    const notes = [];
+    let verdict;
+    if (la - fa >= 0.4) { verdict = 'Gets better as it goes'; notes.push(`The last third averages ${la.toFixed(1)} vs ${fa.toFixed(1)} for the first third.`); }
+    else if (fa - la >= 0.4) { verdict = 'Starts stronger than it ends'; notes.push(`The first third averages ${fa.toFixed(1)} vs ${la.toFixed(1)} for the last third.`); }
+    else { verdict = 'Steady throughout'; notes.push(`First third ${fa.toFixed(1)}, last third ${la.toFixed(1)}.`); }
+    if (mid.length >= 2 && ma <= fa - 0.3 && la >= ma + 0.3) notes.push(`Dip in the middle (avg ${ma.toFixed(1)}) and then a rise.`);
+    // hook episode: earliest episode in the first 3 whose rating is at least the show average
+    const hook = pts.find(p => p.n <= 3 && p.r >= all);
+    notes.push(hook ? `Hook episode: episode ${hook.n} (${hook.r.toFixed(1)}, at or above the show average of ${all.toFixed(1)}).` : `No early hook in episodes 1–3: all are rated below the show average of ${all.toFixed(1)}.`);
+    const top = pts.reduce((a, p) => p.r > a.r ? p : a, pts[0]);
+    notes.push(`Highest-rated episode: ${top.n} (${top.r.toFixed(1)}).`);
+    return `<div class="panel worth" data-key="worth"><b>Worth it?</b> <span class="sub">based on TVmaze episode ratings</span>
+      <div style="padding-top:4px"><b>${verdict}</b></div>
+      ${notes.map(n => `<div class="sub">• ${esc(n)}</div>`).join('')}
+      <div class="sub" style="padding-top:4px">Based on ${pts.length} of ${total} episodes with a TVmaze rating${pts.length < total ? ' (others have none)' : ''}. These are other viewers' ratings, not reviews.</div></div>`;
+  };
   return V;
 })();
