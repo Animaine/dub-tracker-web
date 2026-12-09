@@ -305,3 +305,8 @@ img.avatar.sm { width: 28px; height: 28px; }
 .gg-n { color: var(--accent); font-size: 12px; font-weight: 700; margin-bottom: 4px; }
 .gg-dots { display: flex; gap: 6px; justify-content: center; margin-top: 12px; }
 .gg-dots i { width: 7px; height: 7px; border-radius: 50%; background: #444; } .gg-dots i.on { background: var(--accent); }
+/* v7.9.3 (a) dub-aware where to watch */
+.svcb.wtw { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.dubtag { font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 8px; background: rgba(76,175,80,.25); color: #9be29f; }
+.dubtag.mine { background: rgba(244,117,33,.25); color: var(--accent); }
+.svcb.wtw.dub { outline: 1px solid rgba(76,175,80,.5); }
