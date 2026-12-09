@@ -315,3 +315,4 @@ img.avatar.sm { width: 28px; height: 28px; }
 .wo .chip[disabled] { opacity: .45; }
 .wo .wolist { margin: 6px 0 0; padding-left: 26px; } .wo .woitem { padding: 6px 4px; cursor: pointer; border-radius: 8px; } .wo .woitem.watched .t { opacity: .65; } .wo .woitem.next { background: rgba(244,117,33,.12); } .wo .woitem.cur .t { color: var(--accent, #f47521); }
 .wo .chip[disabled] { opacity: .45; }
+.rc .rc-h { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 18px; } .rc .stgrid { margin-top: 8px; }

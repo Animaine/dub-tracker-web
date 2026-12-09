@@ -151,5 +151,78 @@ window.V793 = (() => {
   };
   V.loadManga = malId => fetchManga(malId);
   V.mangaReady = malId => !!mangaCache[malId];
+  // ---------- (8) season report card ----------
+  const SN = ['Winter', 'Spring', 'Summer', 'Fall'];
+  const seasonId = d => `${d.getFullYear()}-${Math.floor(d.getMonth() / 3)}`;
+  const seasonName = id => { const [y, q] = id.split('-').map(Number); return `${SN[q]} ${y}`; };
+  const seasonRange = id => { const [y, q] = id.split('-').map(Number); return [new Date(y, q * 3, 1).getTime(), new Date(y, q * 3 + 3, 1).getTime()]; };
+  let rcSel = null;
+  const rcPicks = id => { const r = data.x77 && data.x77['rc:' + id]; return r && !r.del && r.note ? r.note.split(',').map(Number).filter(Boolean) : []; };
+  const rcSet = (id, arr) => { data.x77 = data.x77 || {}; data.x77['rc:' + id] = arr.length ? { note: arr.join(','), at: Date.now() } : { del: 1, at: Date.now() }; save(); render(); };
+  const ratingOfKey = k => { const r = data.x77 && data.x77['rt:' + k]; return r && !r.del && r.r ? r.r : 0; };
+  function rcStats(id) {
+    const [a, b] = seasonRange(id), L = ls.get('dt.wlog', {}), picks = rcPicks(id);
+    return picks.map(m => {
+      const k = keyForMal(m), li = data.library[k] || {}, c = catalogData && catalogData.byMal[m];
+      let eps = 0; for (const [ek, t] of Object.entries(L)) if (ek.slice(0, ek.lastIndexOf('#')) === k && t >= a && t < b) eps++;
+      const dur = (mediaCache[m] && mediaCache[m].duration) || (ls.get('dt.dur', {})[m]) || 24;
+      const rating = ratingOfKey(k), fav = effFavMal(m);
+      const dropped = li.status === ST.NOT_FOR_ME;
+      const kept = !dropped && (li.status === ST.WATCHING || li.status === ST.WATCHED || eps > 0);
+      return { m, k, title: (c && c.t) || li.title || 'Show', img: c && c.c, status: li.status || '', eps, mins: eps * dur, rating, fav, dropped, kept, loved: !dropped && (fav || rating >= 4) };
+    });
+  }
+  V.report = () => {
+    setTitle('Season report card'); loadFeed(); loadCatalog();
+    const cur = seasonId(new Date()); rcSel = rcSel || cur;
+    const ids = [cur]; { const [y, q] = cur.split('-').map(Number); for (let i = 1; i <= 3; i++) { let qq = q - i, yy = y; if (qq < 0) { qq += 4; yy--; } ids.push(`${yy}-${qq}`); } }
+    const picks = rcPicks(rcSel), st = rcStats(rcSel);
+    const [sa, sb] = seasonRange(rcSel), ended = Date.now() >= sb;
+    // candidates to pick: shows with dub episodes in this season window (from the dub schedule)
+    const cand = new Map();
+    for (const e of allSched()) { if (!e.malId || e.air < sa - 30 * 86400e3 || e.air >= sb + 14 * 86400e3 || kidHidden(e.malId)) continue; if (!cand.has(e.malId)) cand.set(e.malId, e.title); }
+    for (const m of picks) if (!cand.has(m)) { const c = catalogData && catalogData.byMal[m]; cand.set(m, (c && c.t) || 'Show'); }
+    const sum = { picked: st.length, kept: st.filter(x => x.kept).length, dropped: st.filter(x => x.dropped).length, loved: st.filter(x => x.loved).length, eps: st.reduce((n, x) => n + x.eps, 0), mins: st.reduce((n, x) => n + x.mins, 0) };
+    const rated = st.filter(x => x.rating); const avg = rated.length ? (rated.reduce((n, x) => n + x.rating, 0) / rated.length).toFixed(1) : null;
+    const hrs = Math.round(sum.mins / 6) / 10;
+    let h = `<div class="chips" style="padding:6px 12px">${ids.map(id => `<button class="chip ${id === rcSel ? 'on' : ''}" data-rcseason="${id}">${seasonName(id)}</button>`).join('')}</div>
+      <div class="panel rc" data-key="rc">
+        <div class="rc-h"><b>${seasonName(rcSel)} report card</b><span class="sub">${ended ? 'Season over' : 'Season in progress'}</span></div>
+        ${st.length ? `<div class="stgrid"><div class="stat"><b>${sum.picked}</b><span>picked</span></div><div class="stat"><b>${sum.kept}</b><span>kept watching</span></div><div class="stat"><b>${sum.dropped}</b><span>dropped</span></div><div class="stat"><b>${sum.loved}</b><span>loved</span></div><div class="stat"><b>${sum.eps}</b><span>episodes</span></div><div class="stat"><b>${hrs}</b><span>hours (approx.)</span></div></div>
+        <div class="sub">Your average rating: ${avg ? avg + ' / 5 (' + rated.length + ' of ' + st.length + ' rated)' : 'none of these shows is rated yet'}</div>
+        ${st.map(x => `<div class="row" data-go="#/show/${x.m}?k=${encodeURIComponent(x.k)}" style="padding:6px 0">${img(x.img, 'poster sm')}<div class="grow"><div class="t ell">${esc(x.title)}</div><div class="sub">${[x.dropped ? 'Dropped' : x.kept ? 'Kept watching' : 'Not started', x.loved ? '♥ Loved' : '', x.rating ? '★ ' + x.rating : '', x.eps ? `${x.eps} ep this season` : ''].filter(Boolean).join(' · ')}</div></div></div>`).join('')}
+        <div style="padding-top:8px"><button class="chip" id="rcshare">${mi('share', 16)} Share report card</button></div>` : `<div class="sub">No shows picked for ${seasonName(rcSel)} yet. Pick the shows you plan to try this season below; at the end of the season you'll see how many you kept, dropped and loved.</div>`}
+      </div>
+      <div class="section-h" style="cursor:default"><h2 style="font-size:17px">Pick your shows for ${seasonName(rcSel)}</h2><span class="sub">${picks.length} picked</span></div>
+      <div class="chips">${[...cand.entries()].sort((a, b) => (picks.includes(b[0]) - picks.includes(a[0])) || a[1].localeCompare(b[1])).map(([m, t]) => `<button class="chip ${picks.includes(m) ? 'on' : ''}" data-rcpick="${m}">${picks.includes(m) ? '✓ ' : ''}${esc(t)}</button>`).join('') || '<div class="hint">No dub episodes listed for this season.</div>'}</div>`;
+    setView(h);
+    view.querySelectorAll('[data-rcseason]').forEach(b => b.onclick = () => { rcSel = b.dataset.rcseason; render(); });
+    view.querySelectorAll('[data-rcpick]').forEach(b => b.onclick = () => { const m = +b.dataset.rcpick, p = rcPicks(rcSel); rcSet(rcSel, p.includes(m) ? p.filter(x => x !== m) : p.concat(m)); });
+    const sh = $('#rcshare'); if (sh) sh.onclick = () => shareReport(rcSel, st, sum, hrs, avg);
+  };
+  async function shareReport(id, st, sum, hrs, avg) {
+    const W = 1080, H = 1350, cv = document.createElement('canvas'); cv.width = W; cv.height = H; const g = cv.getContext('2d');
+    g.fillStyle = '#121216'; g.fillRect(0, 0, W, H);
+    g.fillStyle = '#f47521'; g.fillRect(0, 0, W, 18);
+    g.fillStyle = '#fff'; g.font = 'bold 72px system-ui, sans-serif'; g.fillText(`${seasonName(id)}`, 70, 150);
+    g.font = '44px system-ui, sans-serif'; g.fillStyle = '#bbb'; g.fillText('Dub Tracker · Season report card', 70, 215);
+    const cells = [[sum.picked, 'picked'], [sum.kept, 'kept watching'], [sum.dropped, 'dropped'], [sum.loved, 'loved'], [sum.eps, 'episodes'], [hrs, 'hours']];
+    cells.forEach(([v, l], i) => { const x = 70 + (i % 3) * 320, y = 300 + Math.floor(i / 3) * 210;
+      g.fillStyle = '#1e1e25'; g.beginPath(); g.roundRect(x, y, 290, 180, 24); g.fill();
+      g.fillStyle = '#f47521'; g.font = 'bold 84px system-ui, sans-serif'; g.fillText(String(v), x + 28, y + 100);
+      g.fillStyle = '#bbb'; g.font = '34px system-ui, sans-serif'; g.fillText(l, x + 28, y + 150); });
+    let y = 780; g.fillStyle = '#fff'; g.font = 'bold 44px system-ui, sans-serif'; g.fillText('My picks', 70, y); y += 30;
+    g.font = '38px system-ui, sans-serif';
+    for (const x of st.slice(0, 8)) { y += 62; g.fillStyle = x.loved ? '#ff8ab3' : x.dropped ? '#888' : '#eee';
+      const tag = [x.dropped ? 'dropped' : x.kept ? 'kept' : 'not started', x.loved ? 'loved' : '', x.rating ? '★' + x.rating : ''].filter(Boolean).join(' · ');
+      let t = x.title; while (g.measureText(t).width > 600 && t.length > 3) t = t.slice(0, -2);
+      g.fillText(t + (t !== x.title ? '…' : ''), 70, y); g.fillStyle = '#aaa'; g.fillText(tag, 700, y); }
+    g.fillStyle = '#777'; g.font = '30px system-ui, sans-serif'; g.fillText(avg ? `Average rating ${avg}/5 · ` : '', 70, H - 60);
+    g.fillText('animaine.github.io/dub-tracker-web', avg ? 420 : 70, H - 60);
+    const blob = await new Promise(r => cv.toBlob(r, 'image/png'));
+    const file = new File([blob], `dub-tracker-${id}-report.png`, { type: 'image/png' });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) { try { await navigator.share({ files: [file], title: `${seasonName(id)} report card` }); return; } catch (e) { if (e.name === 'AbortError') return; } }
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = file.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  }
   return V;
 })();
