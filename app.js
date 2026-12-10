@@ -569,6 +569,28 @@ function airOf({ key, malId, media, count, sched }) {
   const fill = airedCount ? Math.min(100, 100 * watchedAired / airedCount) : 0;
   return { out, soon, airedCount, watchedAired, nextToWatch: nextToWatch || null, premiere, notOut, caughtUp, label, fill, count };
 }
+// v7.9.7: ONE shared "is this episode's English dub released?" check for every Watched action (Watch next, show-page episode list and
+// sheet, bulk marks). Base = the v7.6 rule (airOf: progress counts aired episodes only). Additionally NOT released when the whole dub is
+// only announced ("Upcoming & announced" lineup: upcoming/announced) and nothing of it is out yet.
+const SLATED_STATUS = new Set(['upcoming', 'announced', 'tba']);
+const lineupSlated = malId => { try { const L = (feedData && feedData.lineup) || []; return !!malId && L.some(x => x.malId === malId && SLATED_STATUS.has(String(x.status || '').toLowerCase())); } catch { return false; } };
+function dubReleased(p, n, malId) {
+  if (!p) return true;
+  if (!p.out.has(n)) return false;
+  if (lineupSlated(malId) && p.airedCount === 0) return false;
+  // The dub schedule lists later episodes that haven't aired: anything past the latest aired dub episode isn't out in English yet,
+  // even if the Japanese broadcast (AniList nextAiringEpisode) is ahead.
+  const fut = allSched().filter(s => s.ep && s.air > Date.now() && s.malId && malId && s.malId === malId);
+  if (fut.length) {
+    const past = allSched().filter(s => s.ep && s.air <= Date.now() && s.malId === malId).map(s => s.ep);
+    if (n > (past.length ? Math.max(...past) : 0)) return false;
+  }
+  return true;
+}
+function airsText(p, n, key, malId) {
+  const d = allSched().filter(s => s.ep === n && s.air > Date.now() && ((key && s.showKey === key) || (malId && s.malId === malId))).sort((a, b) => a.air - b.air)[0];
+  return d ? 'Airs ' + fmtDate(d.air) : p && p.premiere && p.premiere > Date.now() ? 'Airs ' + fmtDate(p.premiere) : 'Date TBA';
+}
 function progBar(p, cls) {
   if (!p || (!p.count && !p.airedCount && !p.notOut)) return '';
   return '<div class="prog' + (p.notOut ? ' empty' : p.caughtUp ? ' full' : '') + (cls ? ' ' + cls : '') + '">' + (p.notOut ? '' : '<i style="width:' + p.fill + '%"></i>') + '</div>';
@@ -666,11 +688,26 @@ function watchNext(all, sched, now) {
     const mine = sched.filter(s => s.showKey === e.key && s.ep);
     const p = airOf({ key: e.key, malId: e.malId, media: m, count: total, sched: mine });
     if (p.notOut || !p.airedCount || !p.nextToWatch) continue;
+    if (!dubReleased(p, p.nextToWatch, e.malId)) continue;   // v7.9.7
     let n = p.nextToWatch;
     if (feat('skipfill') && e.malId) { while (n <= total && p.out.has(n) && (watchedSet.has(e.key + '#' + n) || skippable(e.malId, n))) n++; if (n > total || !p.out.has(n)) n = p.nextToWatch; }
     const d = mine.find(s => s.ep === n); out.push({ e, n, svc: d && d.service, at: data.watchedAt[e.key] || e.at || 0 });
   }
   return out.sort((a, b) => b.at - a.at);
+}
+/** v7.9.7: for Currently watching shows with nothing released left to watch, the next unreleased dub episode (with its air text). */
+function upcomingNext(all, sched, now) {
+  const out = [];
+  for (const e of all.filter(x => x.status === ST.WATCHING)) {
+    const total = epCount(e), mine = sched.filter(s => s.showKey === e.key && s.ep);
+    const p = airOf({ key: e.key, malId: e.malId, media: e.media, count: total, sched: mine });
+    let n = 1; while (n <= Math.max(total, 3000) && watchedSet.has(e.key + '#' + n)) n++;
+    if (n > Math.max(total, 1) && total) continue;
+    if (dubReleased(p, n, e.malId)) continue;
+    const d = mine.find(s => s.ep === n);
+    out.push({ e, n, svc: d && d.service, at: data.watchedAt[e.key] || e.at || 0, upcoming: true, airs: airsText(p, n, e.key, e.malId) });
+  }
+  return out.sort((a, b) => b.at - a.at)[0] || null;
 }
 // New English dubs for Plan to watch shows: data/newdubs.json (the feed Action diffs the dub catalog every 6 h). Checked after Home has loaded.
 let newDubs = null, newDubsLoading = false; const newDubRel = ls.get('dt.ndrel', {});
@@ -731,9 +768,10 @@ function pageHome() {
   if (feat('newdubs') && feedData && !newDubs) setTimeout(loadNewDubs, 1500);
   const seenNd = ls.get('dt.ndSeen', {}), nd = feat('newdubs') ? alertItems().filter(a => !seenNd[a.malId]) : [];
   if (nd.length) h += `<div class="visit" data-key="ndbanner">${mi('notifications', 20)}<div class="grow" data-go="#/foryou"><b>${nd.length === 1 ? esc(nd[0].title) : nd.length + ' new English dubs for your shows'}</b><div class="sub">${nd.length === 1 ? esc(nd[0].why) : nd.slice(0, 3).map(a => esc(a.title)).join(' · ')}</div></div><button class="ib sm" id="nddis" aria-label="Dismiss" title="Dismiss">${mi('close', 20)}</button></div>`;
-  const wn = feat('watchnext') ? watchNext(all, sched, now)[0] : null;
+  let wn = feat('watchnext') ? watchNext(all, sched, now)[0] : null;
+  if (!wn && feat('watchnext')) wn = upcomingNext(all, sched, now);   // v7.9.7: caught up on aired dubs but the next dub isn't out: show it with "Airs <date>", no Watched
   if (wn) { const t = wn.e.malId ? titleFor(wn.e.malId, wn.n, {}) : '';
-    h += `<div class="wnext" data-key="wnext" data-go="${showLink(wn.e.key, wn.e.malId)}">${img(wn.e.media && wn.e.media.coverImage.medium)}<div class="grow"><div class="sub" style="color:var(--accent)">${mi('play_arrow', 14)} Watch next</div><div class="t ell">${esc(wn.e.title || titleOf(wn.e.media))}</div><div class="sub ell">Episode ${wn.n}${t ? ': ' + esc(t) : ''}${wn.svc ? ' · ' + esc(wn.svc) : ''}</div>${feat('ttf') && window.V793 ? (() => { const pa = airOf({ key: wn.e.key, malId: wn.e.malId, media: wn.e.media, count: epCount(wn.e), sched }); const tx = V793.ttfText(wn.e.key, Math.max(0, pa.airedCount - pa.watchedAired), pa.count); return tx ? `<div class="sub ell ttf-wn">${esc(tx)}</div>` : ''; })() : ''}</div><button class="primary" id="wnw" title="Mark episode ${wn.n} watched">${mi('check', 18)} Watched</button></div>`; }
+    h += `<div class="wnext" data-key="wnext" data-go="${showLink(wn.e.key, wn.e.malId)}">${img(wn.e.media && wn.e.media.coverImage.medium)}<div class="grow"><div class="sub" style="color:var(--accent)">${mi('play_arrow', 14)} Watch next</div><div class="t ell">${esc(wn.e.title || titleOf(wn.e.media))}</div><div class="sub ell">Episode ${wn.n}${t ? ': ' + esc(t) : ''}${wn.svc ? ' · ' + esc(wn.svc) : ''}</div>${feat('ttf') && window.V793 ? (() => { const pa = airOf({ key: wn.e.key, malId: wn.e.malId, media: wn.e.media, count: epCount(wn.e), sched }); const tx = V793.ttfText(wn.e.key, Math.max(0, pa.airedCount - pa.watchedAired), pa.count); return tx ? `<div class="sub ell ttf-wn">${esc(tx)}</div>` : ''; })() : ''}</div>${wn.upcoming ? `<span class="tag pink wn-airs">${esc(wn.airs)}</span>` : `<button class="primary" id="wnw" title="Mark episode ${wn.n} watched">${mi('check', 18)} Watched</button>`}</div>`; }
   if (window.V79) h += `<div data-key="v79home">${V79.homePanel()}</div>`; else if (v79Want() || feat('snapshots')) setTimeout(() => needV79().then(render, () => {}), 700);
   if (feat('dyncolor') && feat('themes') && !batterySaver() && wn && wn.e.malId && window.V79) setTimeout(() => V79.homeTint(wn.e.malId), 0); else view.style.background = '';
   if (feat('snapshots') && window.V79) setTimeout(() => V79.snapDaily(), 3000);
@@ -1370,9 +1408,10 @@ let dlgTok = null;   // whichever dialog is on screen; late network answers for 
 async function episodeInfo(malId, key, n, title) {
   const d = $('#dlg'), tok = dlgTok = {}; const e = Object.assign({ t: epTitle[n] }, jEp(malId, n) || {}); const dub = allSched().find(s => s.malId === malId && s.ep === n);
   const spo = (spoilerOn() || (feat('epsum') && window.V793)) && !watchedSet.has(key + '#' + n);
-  const show = body => { if (dlgTok !== tok) return; show.last = body; d.innerHTML = `<div class="dlg-in"><h3>Episode ${n}${e.t && !spo ? ': ' + esc(e.t) : ''}</h3>${spo ? '<div class="sub">' + mi('visibility_off', 14) + ' Spoiler shield is on: title and summary stay hidden until you mark this episode watched.</div>' : body}${window.V77 ? V77.reactHtml(key, n) : ''}${window.V78 ? V78.famRx(malId, key, n) : ''}${feat('epts') ? `<div class="v7row" style="margin-top:10px"><span class="lbl">${mi('timer', 18)} Stopped at</span><input id="ts79" inputmode="numeric" maxlength="8" placeholder="e.g. 14:32" value="${esc(tsGet(key, n))}" style="width:96px"><span class="sub">clears when you mark it watched</span></div>` : ''}${castBlock}<div style="display:flex;gap:8px;margin-top:12px"><button class="primary" id="dw">${watchedSet.has(key + '#' + n) ? 'Mark unwatched' : 'Mark watched'}</button><button id="dc">Close</button></div></div>`; d.hidden = false;
+  const pRel = airOf({ key, malId, media: null, count: n }); const unrel = !watchedSet.has(key + '#' + n) && !dubReleased(pRel, n, malId) ? airsText(pRel, n, key, malId) : '';   // v7.9.7: no Watched for an unreleased dub
+  const show = body => { if (dlgTok !== tok) return; show.last = body; d.innerHTML = `<div class="dlg-in"><h3>Episode ${n}${e.t && !spo ? ': ' + esc(e.t) : ''}</h3>${spo ? '<div class="sub">' + mi('visibility_off', 14) + ' Spoiler shield is on: title and summary stay hidden until you mark this episode watched.</div>' : body}${window.V77 ? V77.reactHtml(key, n) : ''}${window.V78 ? V78.famRx(malId, key, n) : ''}${feat('epts') ? `<div class="v7row" style="margin-top:10px"><span class="lbl">${mi('timer', 18)} Stopped at</span><input id="ts79" inputmode="numeric" maxlength="8" placeholder="e.g. 14:32" value="${esc(tsGet(key, n))}" style="width:96px"><span class="sub">clears when you mark it watched</span></div>` : ''}${castBlock}<div style="display:flex;gap:8px;margin-top:12px">${unrel ? `<span class="tag pink" id="dwsoon">${esc(unrel)}</span>` : `<button class="primary" id="dw">${watchedSet.has(key + '#' + n) ? 'Mark unwatched' : 'Mark watched'}</button>`}<button id="dc">Close</button></div></div>`; d.hidden = false;
     const ti = $('#ts79'); if (ti) ti.onchange = () => { const v = ti.value.trim(); if (v && !/^\d{1,3}(:[0-5]\d){1,2}$/.test(v)) { toast('Use minutes:seconds, like 14:32'); return; } tsSet(key, n, v); toast(v ? 'Saved: stopped at ' + v : 'Cleared'); };
-    $('#dc').onclick = () => d.hidden = true; $('#dw').onclick = () => { d.hidden = true; toggleEp(key, n); }; bindVL(); if (window.V77) V77.bindReact(d, key, n, title, malId); };
+    $('#dc').onclick = () => d.hidden = true; if ($('#dw')) $('#dw').onclick = () => { d.hidden = true; toggleEp(key, n); }; bindVL(); if (window.V77) V77.bindReact(d, key, n, title, malId); };
   if (!window.V77) needV77().then(() => { if (!d.hidden && dlgTok === tok) show(show.last || meta); }, () => {});
   const fk = fillerOf(malId, n); if (fk) e.fl = fk;
   const cm = castCache[malId] ? castCache[malId].members.filter(x => x.main && (x.role === 'MAIN' || x.role === 'SUPPORTING')).slice(0, 16) : [];
@@ -1575,8 +1614,8 @@ function pageShow(parts, q) {
     <div class="sub" style="padding:0 14px">${U.select ? 'Tap episodes to select them.' : 'Tap an episode to mark it watched · ⓘ for details.'}</div>
     <div class="eps">${(() => { const spo = spoilerOn() ? (Array.from({ length: count }, (_, i) => i + 1).find(n => !watchedSet.has(key + '#' + n)) || 1e9) : 1e9;
       const row = (n, soon) => { const hide = n > spo && !watchedSet.has(key + '#' + n), t = hide ? null : thumbs[n], j = jEp(malId, n); epTitle[n] = hide ? '' : titleFor(malId, n, thumbs); const dats = sched.filter(s => s.ep === n), dPast = dats.filter(s => s.air <= Date.now()), d = dPast.length ? dPast[dPast.length-1] : dats[0];
-      return `<div class="ep ${watchedSet.has(key + '#' + n) ? 'w' : ''} ${soon ? 'soon' : ''} ${U.sel.has(n) ? 'sel' : ''}" data-ep="${n}"><span class="c">${U.select ? mi(U.sel.has(n) ? 'check_box' : 'check_box_outline_blank', 22) : mi(watchedSet.has(key + '#' + n) ? 'check_circle' : 'radio_button_unchecked', 22)}</span>${t && t.thumbnail ? `<img loading="lazy" src="${esc(t.thumbnail)}" alt="">` : ''}<div style="min-width:0;flex:1"><div class="ell">${n}. ${esc(epTitle[n] || 'Episode ' + n)}${hide ? ' <span class="sub" title="Spoiler shield: title hidden until you get here">' + mi('visibility_off', 12) + '</span>' : ''}</div><div class="sub">${[d ? (d.air <= Date.now() ? 'Dub out' : 'Dub ' + fmtWhen(d.air)) : '', fillerOf(malId, n) ? `<span class="fl fl-${fillerOf(malId, n)}">${FL_NAME[fillerOf(malId, n)]}</span>` : (j && j.f ? 'Filler' : ''), j && j.r ? 'Recap' : '', tsGet(key, n) ? `<span class="ts79">${mi('timer', 12)} stopped at ${esc(tsGet(key, n))}</span>` : ''].filter(Boolean).join(' · ')}</div></div><span class="info" data-act data-info="${n}" title="Episode info">${mi('info', 20)}</span></div>`; };
-      const airedRw = rw.filter(n => pAir.out.has(n)), soonRw = rw.filter(n => !pAir.out.has(n));
+      return `<div class="ep ${watchedSet.has(key + '#' + n) ? 'w' : ''} ${soon ? 'soon' : ''} ${U.sel.has(n) ? 'sel' : ''}" data-ep="${n}"><span class="c">${U.select ? mi(U.sel.has(n) ? 'check_box' : 'check_box_outline_blank', 22) : soon && !watchedSet.has(key + '#' + n) ? mi('event', 22) : mi(watchedSet.has(key + '#' + n) ? 'check_circle' : 'radio_button_unchecked', 22)}</span>${t && t.thumbnail ? `<img loading="lazy" src="${esc(t.thumbnail)}" alt="">` : ''}<div style="min-width:0;flex:1"><div class="ell">${n}. ${esc(epTitle[n] || 'Episode ' + n)}${hide ? ' <span class="sub" title="Spoiler shield: title hidden until you get here">' + mi('visibility_off', 12) + '</span>' : ''}</div><div class="sub">${[d ? (d.air <= Date.now() ? 'Dub out' : 'Dub ' + fmtWhen(d.air)) : '', fillerOf(malId, n) ? `<span class="fl fl-${fillerOf(malId, n)}">${FL_NAME[fillerOf(malId, n)]}</span>` : (j && j.f ? 'Filler' : ''), j && j.r ? 'Recap' : '', tsGet(key, n) ? `<span class="ts79">${mi('timer', 12)} stopped at ${esc(tsGet(key, n))}</span>` : ''].filter(Boolean).join(' · ')}</div></div><span class="info" data-act data-info="${n}" title="Episode info">${mi('info', 20)}</span></div>`; };
+      const airedRw = rw.filter(n => dubReleased(pAir, n, malId)), soonRw = rw.filter(n => !dubReleased(pAir, n, malId));
       const soonD = soonRw.map(n => sched.find(s => s.ep === n && s.air > Date.now())).find(Boolean);
       const up = (airedRw.length && soonRw.length) ? `<div class="ep-up"><i></i><span>${soonD ? 'Upcoming · ' + fmtDate(soonD.air) : pAir.premiere ? 'Upcoming · ' + fmtDate(pAir.premiere) : 'Upcoming'}</span><i></i></div>` : '';
       return airedRw.map(n => row(n, false)).join('') + up + soonRw.map(n => row(n, true)).join('') || '<div class="hint">Episode count not known yet.</div>'; })()}</div>`);
@@ -1599,7 +1638,7 @@ function pageShow(parts, q) {
   let lp = null;
   view.querySelectorAll('[data-ep]').forEach(b => {
     const n = +b.dataset.ep;
-    b.onclick = e => { if (e.target.closest('[data-info]')) return; if (lp === 'fired') { lp = null; return; } if (U.select) { U.sel.has(n) ? U.sel.delete(n) : U.sel.add(n); render(); } else toggleEp(key, n); };
+    b.onclick = e => { if (e.target.closest('[data-info]')) return; if (lp === 'fired') { lp = null; return; } if (U.select) { U.sel.has(n) ? U.sel.delete(n) : U.sel.add(n); render(); } else if (!watchedSet.has(key + '#' + n) && !dubReleased(pAir, n, malId)) toast(`Episode ${n} isn't out in English yet · ${airsText(pAir, n, key, malId)}`); else toggleEp(key, n); };
     b.oncontextmenu = e => { e.preventDefault(); U.select = true; U.sel.add(n); render(); };
     b.ontouchstart = () => { clearTimeout(lp); lp = setTimeout(() => { lp = 'fired'; U.select = true; U.sel.add(n); render(); }, 550); };
     b.ontouchend = b.ontouchmove = () => { if (lp !== 'fired') clearTimeout(lp); };
@@ -1607,9 +1646,9 @@ function pageShow(parts, q) {
   view.querySelectorAll('[data-info]').forEach(b => b.onclick = () => episodeInfo(malId, key, +b.dataset.info, title));
   const am = $('#addMine'); if (am) am.onclick = () => { update(key, title, malId, x => x.status = x.status || ST.PLAN); toast('Added to Plan to watch. Find it on Home.'); };
   const sm = $('#selm'); if (sm) sm.onclick = () => { U.select = !U.select; U.sel.clear(); render(); };
-  const markSel = on => { logWatch([...U.sel].map(n => key + '#' + n).filter(e => on !== watchedSet.has(e)), on); for (const n of U.sel) on ? watchedSet.add(key + '#' + n) : watchedSet.delete(key + '#' + n); data.watchedAt[key] = Date.now(); if (on && !li.status) update(key, title, malId, x => x.status = ST.WATCHING); toast(`${U.sel.size} episodes marked ${on ? 'watched' : 'unwatched'}`); U.sel.clear(); U.select = false; save(); render(); };
+  const markSel = on => { if (on) { const before = U.sel.size; U.sel = new Set([...U.sel].filter(n => dubReleased(pAir, n, malId))); if (U.sel.size < before) toast(`${before - U.sel.size} not out in English yet: skipped`); } logWatch([...U.sel].map(n => key + '#' + n).filter(e => on !== watchedSet.has(e)), on); for (const n of U.sel) on ? watchedSet.add(key + '#' + n) : watchedSet.delete(key + '#' + n); data.watchedAt[key] = Date.now(); if (on && !li.status) update(key, title, malId, x => x.status = ST.WATCHING); toast(`${U.sel.size} episodes marked ${on ? 'watched' : 'unwatched'}`); U.sel.clear(); U.select = false; save(); render(); };
   if (U.select) { $('#sall').onclick = () => { rw.forEach(n => U.sel.add(n)); render(); }; $('#smw').onclick = () => markSel(true); $('#smu').onclick = () => markSel(false); }
-  const aw = $('#allw'); if (aw)  aw.onclick = () => { const on = wInRange < rw.length; logWatch(rw.map(n => key + '#' + n).filter(e => on !== watchedSet.has(e)), on); rw.forEach(n => on ? watchedSet.add(key + '#' + n) : watchedSet.delete(key + '#' + n)); data.watchedAt[key] = Date.now(); save(); render(); };
+  const aw = $('#allw'); if (aw)  aw.onclick = () => { const on = wInRange < rw.length; const rr = on ? rw.filter(n => dubReleased(pAir, n, malId)) : rw; logWatch(rr.map(n => key + '#' + n).filter(e => on !== watchedSet.has(e)), on); rr.forEach(n => on ? watchedSet.add(key + '#' + n) : watchedSet.delete(key + '#' + n)); data.watchedAt[key] = Date.now(); save(); render(); };
   const yg = $('#ytgo'); if (yg) yg.onclick = () => { U.trailer = true; render(); };
   const dEl = $('#desc'); if (dEl) dEl.onclick = () => { dEl.textContent = desc; };
   if (ls.get('dt.tmdbKey', '')) tmdbProviders(malId, (m && m.title && (m.title.english || m.title.romaji)) || title, m && m.format === 'MOVIE').then(p => { const el = $('#tmdb'); if (el && p) el.textContent = tmdbText[malId] = p.length ? 'Streaming in the US (TMDB): ' + p.join(', ') : 'TMDB: no US streaming listed.'; }, () => {});
