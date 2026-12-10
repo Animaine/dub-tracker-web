@@ -320,3 +320,12 @@ img.avatar.sm { width: 28px; height: 28px; }
 .poster { margin: 8px 12px; padding: 10px 12px; border-radius: 14px; background: #16161b; } .poster .pday { margin-bottom: 8px; } .poster .pdh { color: var(--accent, #f47521); font-weight: 700; } .poster .pep { display: flex; gap: 8px; font-size: 13px; } .poster .pt { width: 64px; color: #999; flex: none; } .poster .psvc { max-width: 110px; }
 .crb { display: inline-block; margin-left: 6px; padding: 0 5px; border: 1px solid #666; border-radius: 4px; font-size: 10px; font-weight: 700; line-height: 15px; vertical-align: 2px; color: #ccc; } .crb.cr-y { border-color: #66bb6a; color: #66bb6a; } .crb.cr-p { border-color: #4fc3f7; color: #4fc3f7; } .crb.cr-f { border-color: #ffb74d; color: #ffb74d; } .crb.cr-m { border-color: #ef5350; color: #ef5350; }
 html.saver .skel, html.saver .tick, html.saver .tick * { animation: none !important; transition: none !important; }
+/* v7.9.5 home-screen icon picker */
+.icgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 12px 8px; margin-top: 12px; }
+.icitem { position: relative; text-align: center; }
+.icbtn { background: none; border: 2px solid transparent; border-radius: 18px; padding: 3px; cursor: pointer; line-height: 0; }
+.icbtn img { width: 64px; height: 64px; border-radius: 15px; display: block; }
+.icitem.on .icbtn { border-color: var(--accent, #c9ad6a); }
+.icstar { position: absolute; top: -4px; right: calc(50% - 44px); width: 28px; height: 28px; border-radius: 50%; border: 0; background: rgba(0,0,0,.62); color: #9a9aa3; display: grid; place-items: center; cursor: pointer; padding: 0; }
+.icstar.on { color: #d9bf7a; }
+.icname { font-size: 12px; color: var(--dim, #a0a0a8); margin-top: 4px; line-height: 1.25; }
