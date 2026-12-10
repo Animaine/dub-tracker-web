@@ -4,6 +4,7 @@
 (() => {
   let SET = null, loading = null;
   const CLASSIC = 'classic';
+  let favMode = false;   // v7.9.6: in Pick-favorites mode a tap on an icon stars it instead of changing the icon
   const loadSet = () => SET ? Promise.resolve(SET) : (loading ||= fetch('data/iconset.json').then(r => r.json()).then(j => (SET = Array.isArray(j.icons) ? j.icons : [])).catch(() => (SET = [])));
   const known = id => id === CLASSIC || (SET || []).some(i => i.id === id);
   const cur = () => { const c = ls.get('dt.webicon', CLASSIC); return known(c) ? c : CLASSIC; };
@@ -26,7 +27,8 @@
     const c = cur(), f = favs();
     const all = [{ id: CLASSIC, name: 'Classic', show: 'Original icon' }].concat(SET);
     return `<div class="panel" id="iconpick"><h3>Home-screen icon</h3>
-      <div class="sub">Pick an icon for this browser and tap the star to save it as a favorite (favorites sync with your other devices and the Android app).</div>
+      <div style="display:flex;gap:8px;margin:6px 0"><button class="chip ${favMode ? '' : 'on'}" data-icmode="choose">Choose icon</button><button class="chip ${favMode ? 'on' : ''}" data-icmode="fav">Pick favorites</button></div>
+      <div class="sub">${favMode ? 'Favorites mode: tap icons to star or unstar them. The icon does not change. Favorites sync with your other devices and the Android app.' : 'Tap an icon to use it in this browser. To save favorites, switch to Pick favorites (or tap a star).'}</div>
       <div class="icgrid">${all.map(i => `<div class="icitem ${i.id === c ? 'on' : ''}">
         <button class="icbtn" data-icon="${esc(i.id)}" aria-pressed="${i.id === c}" aria-label="Use ${esc(i.name)}"><img src="${src(i.id, 192)}" alt="" width="64" height="64" loading="lazy"></button>
         <button class="icstar ${f.has(i.id) ? 'on' : ''}" data-iconstar="${esc(i.id)}" aria-pressed="${f.has(i.id)}" aria-label="${f.has(i.id) ? 'Remove' : 'Add'} ${esc(i.name)} ${f.has(i.id) ? 'from' : 'to'} favorites">${mi(f.has(i.id) ? 'star' : 'star_border', 18)}</button>
@@ -35,12 +37,12 @@
       <div class="sub">The website doesn't cycle icons automatically. The daily favorite-icon cycle is an Android-app feature.</div></div>`;
   }
   function bind(root) {
-    root.querySelectorAll('[data-icon]').forEach(b => b.onclick = () => { ls.set('dt.webicon', b.dataset.icon); apply(); render(); toast('Icon set. Re-add the site to your home screen to see it there.'); });
-    root.querySelectorAll('[data-iconstar]').forEach(b => b.onclick = () => {
-      const id = b.dataset.iconstar, on = favs().has(id); data.x77 = data.x77 || {};
-      data.x77['ic:' + id] = on ? { del: 1, at: Date.now() } : { n: 1, at: Date.now() };
-      save(); render();
-    });
+    const star = id => { const on = favs().has(id); data.x77 = data.x77 || {}; data.x77['ic:' + id] = on ? { del: 1, at: Date.now() } : { n: 1, at: Date.now() }; save(); render(); };
+    root.querySelectorAll('[data-icmode]').forEach(b => b.onclick = () => { favMode = b.dataset.icmode === 'fav'; render(); });
+    root.querySelectorAll('[data-icon]').forEach(b => b.onclick = () => {
+      if (favMode) return star(b.dataset.icon);
+      ls.set('dt.webicon', b.dataset.icon); apply(); render(); toast('Icon set. Re-add the site to your home screen to see it there.'); });
+    root.querySelectorAll('[data-iconstar]').forEach(b => b.onclick = () => star(b.dataset.iconstar));
   }
   window.IconPick = { card, bind, apply, loadSet };
   loadSet().then(apply);
