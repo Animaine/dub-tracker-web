@@ -439,7 +439,8 @@ function pageFeatures() {
     const ids = g[1].filter(([id, n, d]) => !qq || (g[0] + ' ' + n + ' ' + d).toLowerCase().includes(qq)).map(x => x[0]); if (!on && !confirm(`Turn off ${ids.length} feature${ids.length === 1 ? '' : 's'} in ${g[0]}?`)) return; setFeatMany(ids, on); });
 }
 // v7.8 extras (v78.js): smart feed, plain-English search, family hub, Crunchyroll import & watch prompt, taste profile, TV mode
-function needV78() { return window.V78 ? Promise.resolve(window.V78) : (needV78.p = needV78.p || new Promise((res, rej) => { const s = document.createElement('script'); s.src = 'v78.js?v=78'; s.onload = () => res(window.V78); s.onerror = () => { needV78.p = null; rej(new Error("Couldn't load that page (offline?)")); }; document.head.append(s); })); }
+function needV798() { return window.V798 ? Promise.resolve(window.V798) : (needV798.p = needV798.p || new Promise((res, rej) => { const s = document.createElement('script'); s.src = 'v798.js?v=798'; s.onload = () => res(window.V798); s.onerror = () => { needV798.p = null; rej(new Error('x')); }; document.head.append(s); })); }
+function needV78() { return window.V78 ? Promise.resolve(window.V78) : (needV78.p = needV78.p || new Promise((res, rej) => { const s = document.createElement('script'); s.src = 'v78.js?v=798'; s.onload = () => needV798().then(() => { window.V798.install(); res(window.V78); }, () => res(window.V78)); s.onerror = () => { needV78.p = null; rej(new Error("Couldn't load that page (offline?)")); }; document.head.append(s); })); }
 // v7.9 extras (v79.js): pick/mood/gems, radar, VA universe, studios, conventions, backup history, show-page extras
 function needV791() { return window.V791 ? Promise.resolve(window.V791) : (needV791.p = needV791.p || new Promise((res, rej) => { const s = document.createElement('script'); s.src = 'v791.js?v=792'; s.onload = () => res(window.V791); s.onerror = () => { needV791.p = null; rej(new Error("Couldn't load the Stats add-on")); }; document.head.appendChild(s); })); }
 function needV79() { return window.V79 ? Promise.resolve(window.V79) : (needV79.p = needV79.p || new Promise((res, rej) => { const s = document.createElement('script'); s.src = 'v79.js?v=792'; s.onload = () => res(window.V79); s.onerror = () => { needV79.p = null; rej(new Error("Couldn't load that page (offline?)")); }; document.head.append(s); })); }
@@ -1297,11 +1298,15 @@ function pageLibrary() {
   list = groupSeasons(list);
   list = sortList(list, S.by, S.asc, { Popularity: e => e.pop || 0, Name: e => (e.title || '').toLowerCase(), Year: e => e.year || 0, 'Date added': e => e.at || 0, Genre: e => genreKey(e.malId) + '|' + (e.title || '').toLowerCase() });
   let h = libHead(fs, fmts) + (nl ? V78.nlHtml(nl) : '') + (S.q.trim() && !nl ? `<div class="row" data-vasearch style="color:var(--accent)"><span style="width:52px;display:flex;justify-content:center">${mi('record_voice_over', 20)}</span><div class="grow"><div class="t">Search voice actors &amp; characters for “${esc(S.q.trim())}”</div><div class="sub">Who voiced a character in English, or an actor's roles</div></div></div>` : '') + `<div class="sub" style="padding:0 14px">${list.length} shows${S.f === 'all' ? ' with an English dub' : ''} · <a href="#/search">search all anime</a></div>`;
-  h += list.slice(0, S.limit).map(e => { const li = e.li;
-    return `<div class="row" data-go="${showLink(e.key, e.malId)}">${img(e.cover)}<div class="grow"><div class="t ell">${(e.malId ? (showFavOn(e.malId) || effFavMal(e.malId)) : (li && li.fav)) ? '<span class="fv">' + mi('star', 14) + '</span> ' : ''}${esc(e.title)}${crBadge(e.malId)}</div><div class="sub">${[e.seasons ? e.seasons + ' seasons' : fmtLabel(e.fmt), e.year].filter(Boolean).join(' · ')}${li ? ' · ' + (e.seasons ? 'Season ' + seasonNo(e.malId) + ' ' : '') + (ST_LABEL[li.status] || 'Favorite') : ''}</div>${li && e.malId ? progHtml(airOf({ key: e.key, malId: e.malId, media: mediaCache[e.malId], count: epCount({ key: e.key, media: mediaCache[e.malId] }) }), 'thin') : ''}</div></div>`; }).join('');
+  const libRow = e => { const li = e.li;
+    return `<div class="row" data-go="${showLink(e.key, e.malId)}">${img(e.cover)}<div class="grow"><div class="t ell">${(e.malId ? (showFavOn(e.malId) || effFavMal(e.malId)) : (li && li.fav)) ? '<span class="fv">' + mi('star', 14) + '</span> ' : ''}${esc(e.title)}${crBadge(e.malId)}</div><div class="sub">${[e.seasons ? e.seasons + ' seasons' : fmtLabel(e.fmt), e.year].filter(Boolean).join(' · ')}${li ? ' · ' + (e.seasons ? 'Season ' + seasonNo(e.malId) + ' ' : '') + (ST_LABEL[li.status] || 'Favorite') : ''}</div>${li && e.malId ? progHtml(airOf({ key: e.key, malId: e.malId, media: mediaCache[e.malId], count: epCount({ key: e.key, media: mediaCache[e.malId] }) }), 'thin') : ''}</div></div>`; };
+  // v7.9.8: franchises with 4+ movies share one collapsible row
+  const mgRows = window.V798 && catalogData && fran ? V798.libRows(list, S.q) : null;
+  if (!window.V798 && catalogData) needV798().then(render, () => {});
+  h += mgRows ? mgRows.slice(0, S.limit).map(r => r.group ? V798.libGroupHtml(r, libRow) : libRow(r.one)).join('') : list.slice(0, S.limit).map(libRow).join('');
   if (list.length > S.limit) h += `<div style="padding:10px 14px"><button id="more">Show more (${list.length - S.limit} left)</button></div>`;
   if (S.f === 'fav') { const gs = favGroups().filter(g => !q || (g.title || '').toLowerCase().includes(q)); h = libHead(fs, fmts) + `<div class="sub" style="padding:0 14px">${gs.length} favorite show${gs.length === 1 ? '' : 's'}</div>` + (gs.length ? favGroupsHtml(gs) : '<div class="hint">No favorites yet.</div>'); }
-  setView(h); bindLib();
+  setView(h); bindLib(); if (window.V798) V798.bindLib(view);
 }
 /** v7.8: the show's seasons as tabs on its page (each season keeps its own status and episode progress). */
 function seasonStrip(malId) {
@@ -1781,6 +1786,7 @@ function pageSettings() {
       <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap"><label class="chip" style="cursor:pointer">${mi('upload', 16)} MyAnimeList file<input type="file" id="malf" accept=".xml,.gz,application/xml,text/xml" hidden></label><label class="chip" style="cursor:pointer">${mi('upload', 16)} Crunchyroll history file<input type="file" id="crf" accept=".json,.csv,.txt,.zip,application/json,text/csv,text/plain" hidden></label>${feat('netflix') ? `<label class="chip" style="cursor:pointer">${mi('upload', 16)} Netflix history (CSV)<input type="file" id="nff" accept=".csv,text/csv" hidden></label>` : ''}<button class="chip" id="crpaste">${mi('edit', 16)} Paste Crunchyroll history</button></div>
       <div style="display:flex;gap:8px;margin-top:8px"><input id="alu" placeholder="AniList username" autocomplete="off" spellcheck="false" maxlength="30"><button id="alimp">Import</button></div></div>` : ''}
     ${window.IconPick ? IconPick.card() : ''}
+    <div id="v798feedset">${window.V798 ? V798.settingsHtml() : ''}</div>
     <div class="panel"><h3>Features</h3><div class="sub">Turn optional features on or off (${FEATURES.flatMap(g => g[1]).filter(([id]) => feat(id)).length} of ${FEATURES.flatMap(g => g[1]).length} on). Off means nothing for it runs or loads.</div><div style="margin-top:8px"><a class="chip" href="#/features">Open Features</a></div></div>
     <div class="panel"><h3>Help</h3><div class="sub">How to add shows, track episodes, use voice actors, back up, and more.</div><div style="margin-top:8px"><a class="chip" href="#/help">Open Help</a></div></div>
     ${ios ? `<div class="panel"><h3>Add to Home Screen</h3><div class="sub">In Safari, tap Share (□↑) → Add to Home Screen to use Dub Tracker like an app.</div></div>` : ''}
@@ -1794,6 +1800,7 @@ function pageSettings() {
   on$('#spoil', e => { ls.set('dt.spoiler', e.target.checked); toast(e.target.checked ? 'Spoiler shield on' : 'Spoiler shield off'); });
   on$('#leftoff', e => { const c = ls.get('dt.leftoff', { snooze: {} }); c.off = !e.target.checked; ls.set('dt.leftoff', c); });
   if (window.IconPick) IconPick.bind(document);
+  if (window.V798) V798.bindSettings(view); else needV798().then(render, () => {});
   { const ba = $('#batauto'); if (ba) ba.onchange = () => { ls.set('dt.batauto', ba.checked); applySaver(); bgSchedule(); render(); }; }
   { const cm = $('#crmax'); if (cm) cm.onchange = () => { ls.set('dt.crmax', cm.value); toast('Kid-safe limit: ' + CR_NAME[cm.value]); }; }
   on$('#kid', async e => { const k = ls.get('dt.kid', {}); const hash = async x => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode('dt-kid:' + x)))].map(b => b.toString(16).padStart(2, '0')).join('');

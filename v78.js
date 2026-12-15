@@ -53,11 +53,11 @@
     for (const e of allSched()) { if (e.air > now || now - e.air > 10 * DAY) continue; const li = lib[e.showKey]; if (!li || li.status === ST.NOT_FOR_ME || !(li.status === ST.WATCHING || li.fav || li.status === ST.PLAN)) continue;
       if (e.ep && watchedSet.has(e.showKey + '#' + e.ep)) continue; if (kidHidden(e.malId)) continue;
       const x = eps[e.showKey]; if (!x) eps[e.showKey] = { e, n: 1, li }; else { x.n++; if (e.air > x.e.air) x.e = e; } }
-    for (const { e, n, li } of Object.values(eps)) out.push({ k: 'ep:' + e.showKey + '#' + e.ep, icon: 'play_arrow', kind: 'New episode', title: showName(e.malId) || e.title, mal: e.malId, img: coverFor(e.malId, e.img), go: showLink(e.showKey, e.malId),
+    for (const { e, n, li } of Object.values(eps)) out.push({ at: e.air, k: 'ep:' + e.showKey + '#' + e.ep, icon: 'play_arrow', kind: 'New episode', title: showName(e.malId) || e.title, mal: e.malId, img: coverFor(e.malId, e.img), go: showLink(e.showKey, e.malId),
       sub: `${seasonNo(e.malId) ? 'Season ' + seasonNo(e.malId) + ' · ' : ''}Episode ${e.ep || '?'} dub is out${e.service ? ' on ' + e.service : ''} · ${fmtWhen(e.air)}${n > 1 ? ` · ${n} unwatched` : ''}`,
       s: 100 + (li.status === ST.WATCHING ? 25 : 0) + (li.fav ? 15 : 0) - (now - e.air) / DAY * 6 });
     // b) new seasons / dubs announced for your shows
-    if (feat('newdubs')) for (const a of alertItems()) if (!kidHidden(a.malId)) out.push({ k: 'nd:' + a.malId, icon: 'new_releases', kind: 'New season', title: a.title, sub: a.why, mal: a.malId, img: coverFor(a.malId, a.c), go: goShow(a.malId), s: 88 - Math.min(40, (now - (a.at || now)) / DAY * 2) });
+    if (feat('newdubs')) for (const a of alertItems()) if (!kidHidden(a.malId)) out.push({ at: a.at, k: 'nd:' + a.malId, icon: 'new_releases', kind: 'New season', title: a.title, sub: a.why, mal: a.malId, img: coverFor(a.malId, a.c), go: goShow(a.malId), s: 88 - Math.min(40, (now - (a.at || now)) / DAY * 2) });
     // c) casting news for favorite voice actors: AniList's newest roles when it answers, else the bundled cast index vs. what's airing
     const favs = Object.values(data.favActors || {});
     if (favs.length) { if (typeof loadFavDisc === 'function') loadFavDisc(favs).catch(() => {});
@@ -69,7 +69,7 @@
           for (const m of vaIdx.shows[i]) if (airing.has(m) && !kidHidden(m)) { const c = catOf(m); out.push({ k: 'va:' + f.id + ':' + m, icon: 'record_voice_over', kind: 'Casting', title: `${f.name} in ${(c && c.t) || showName(m) || 'a show airing now'}`, sub: 'English dub airing now', mal: m, img: coverFor(m, c && c.c), go: goShow(m), s: 66 }); } } } }
     }
     // d) family recommendations sent to you
-    for (const mb of members()) for (const r of mb.j.recs) if (forMe(r) && !kidHidden(r.m)) out.push({ k: 'fr:' + mb.j.id + ':' + r.m, icon: 'group', kind: 'Family', title: `${mb.j.emoji ? mb.j.emoji + ' ' : ''}${mb.j.name} recommends ${r.t}`, sub: r.note ? '“' + r.note + '”' : 'A family recommendation', mal: r.m, img: coverFor(r.m), go: goShow(r.m), s: 96 - Math.min(50, (now - r.at) / DAY * 1.5) });
+    for (const mb of members()) for (const r of mb.j.recs) if (forMe(r) && !kidHidden(r.m)) out.push({ at: r.at, k: 'fr:' + mb.j.id + ':' + r.m, icon: 'group', kind: 'Family', title: `${mb.j.emoji ? mb.j.emoji + ' ' : ''}${mb.j.name} recommends ${r.t}`, sub: r.note ? '“' + r.note + '”' : 'A family recommendation', mal: r.m, img: coverFor(r.m), go: goShow(r.m), s: 96 - Math.min(50, (now - r.at) / DAY * 1.5) });
     // e) picks
     if (feat('maylike') && window.V77 && catalogData) V77.mayLike().slice(0, 4).forEach((c, i) => out.push({ k: 'pk:' + c.m, icon: 'auto_awesome', kind: 'Pick', title: c.t, sub: 'Picked for you · ' + (c.g || []).slice(0, 2).join(', '), mal: c.m, img: c.c, go: goShow(c.m), s: 40 - i * 3 }));
     else if (feat('maylike') && !window.V77 && Object.keys(lib).length) needV77().then(render, () => {});
